@@ -6,7 +6,7 @@ import { App } from './app';
 @Component({ template: '' })
 class CancelledRoute {}
 
-it('offers the five examples and renders header mascot', async () => {
+it('offers the six examples and renders the header mascot', async () => {
   TestBed.configureTestingModule({
     imports: [App],
     providers: [
@@ -23,6 +23,7 @@ it('offers the five examples and renders header mascot', async () => {
     '/drawer',
     '/master-detail',
     '/destinations',
+    '/responsive-grid',
   ]);
   expect(fixture.nativeElement.querySelector('output[aria-live="polite"]')?.textContent).toBe('0');
   const mascotImg = fixture.nativeElement.querySelector('.brand img');

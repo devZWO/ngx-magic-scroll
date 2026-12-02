@@ -8,7 +8,7 @@
 
 Anchor scrolling, URL synchronization and position restoration for Angular.
 
-**Pre-release:** the API is still under review. Requires Angular 22.2 and RxJS 7.8. See `package.json` for precise ranges.
+Requires Angular 22.2 and RxJS 7.8. See `package.json` for precise ranges.
 
 ## Minimal usage
 
@@ -73,7 +73,7 @@ Child providers inherit unspecified settings. Override an individual region with
 
 Navigation, reload and the first successful asynchronous load use `behavior.restoration`. Later data changes and resize/header corrections adjust instantly to stabilize the layout. `restoreOnDataChange: false` and `preserveOnResize: false` opt out of data corrections and resize/header corrections respectively. Visibility rules are: `none`, `top`, `full` and `always` (at least one edge visible).
 
-Scroll-spy and `scrollTo()` URL updates wait while a user Router navigation is in flight, preventing the fragment write from canceling pending guards, resolvers or lazy loading. If that navigation is canceled, the latest fragment is restored; after a successful navigation it is written only when the route path stays the same and no new fragment was chosen.
+Scroll-spy and `scrollTo()` URL updates wait while a user Router navigation is in flight, preventing the fragment write from canceling pending guards, resolvers or lazy loading. If that navigation is canceled, the latest deferred fragment can be written. After a successful navigation, it is written only when the route path stays the same and no explicit fragment or history destination takes precedence.
 
 The destination of a deliberate navigation (`scrollTo()`, deep link or router fragment) stays active while it overlaps the reading area, even when it cannot reach the reading line (for example the last section at the end of the document or a section with a nested anchor near its top). User scroll intent, any other scroll that moves the settled destination (for example a scrollbar drag), or leaving the reading area releases it. `scroll.discardPendingPublication()` drops a scheduled scroll-spy URL update, and `scroll.suspendPublication()` pauses URL publication until the returned resume function is called.
 
@@ -92,6 +92,8 @@ You can also configure strict explicit selection or multiple prefixes:
 ```
 
 The second form sets the ID as well. Targets are restricted to their own `magicScroll` region; nested regions own their own anchors. IDs must be unique in the document.
+
+For responsive row-based grids, ordinary scrolling selects the first eligible card in the relevant row in DOM order. Resizing keeps the same card ID, even when its column changes. The [responsive grid recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/responsive-grid/) shows how to sort via query parameters without scrolling and still restore on Back/Forward, including entries with the same fragment.
 
 ## Supported data sources
 
@@ -123,7 +125,7 @@ container manually. The existing scroll implementation remains internal to the f
 
 Routed examples demonstrate document synchronization, asynchronous navigation restoration, Material `mat-drawer-container` with pagination, master–detail document scrolling with a measured sticky header, and delayed lazy loading. Options are presented inside these demos.
 
-`pnpm test:ci` enforces 100% statements, branches, functions and lines per library implementation file. The 27 E2E scenarios cover fragment synchronization, in-flight navigation protection, query parameter preservation, asynchronous restoration, browser back, reload, resize, drawer toggling and pagination.
+`pnpm test:ci` enforces 100% statements, branches, functions and lines per library implementation file. E2E scenarios cover fragment synchronization, in-flight navigation protection, query parameter preservation, asynchronous restoration, browser history, reload, resize, drawer toggling, pagination and responsive grids.
 
 [Documentation and API](https://devzwo.github.io/ngx-magic-scroll/) · [AI Agent Guide](ai/usage.md) · [llms.txt Index](https://devzwo.github.io/ngx-magic-scroll/llms.txt) · [Changelog](CHANGELOG.md) · [Source and issues](https://github.com/devZWO/ngx-magic-scroll)
 

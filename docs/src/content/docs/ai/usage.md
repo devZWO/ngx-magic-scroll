@@ -51,16 +51,17 @@ export class AgentDocSampleComponent {}
 
 Select the appropriate recipe and configuration based on application requirements:
 
-| Requirement / Scenario            | Recommended Recipe                                                                                    | Key Configuration / API                                                                                   |
-| :-------------------------------- | :---------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------- |
-| **Static Navigation & Spy**       | [Anchor Navigation](../recipes/scroll-to-anchor.md)                                                   | `[magicScroll]`, `#scroll="magicScroll"`, `scroll.activeAnchor()`, `scroll.scrollTo(id, { focus: true })` |
-| **Async Data (Angular Resource)** | [rxResource Integration](../recipes/rx-resource.md)                                                   | `[scrollSource]="resource"`, `[scrollAnchor]="item.id"`                                                   |
-| **Async Data (Signal State)**     | [NgRx Signal Store](../recipes/ngrx-signal-store.md) / [TanStack Query](../recipes/tanstack-query.md) | `[scrollSource]="store.items"` or `[scrollSource]="query.data"`                                           |
-| **Appended / Paginated Lists**    | [Paginated Lists](../recipes/paginated-lists.md)                                                      | `[scrollSource]="items()"`, automatic top-anchor retention during append                                  |
-| **Cross-Route Return**            | [Return to List](../recipes/return-to-list.md)                                                        | Browser history popstate auto-restoration                                                                 |
-| **Sticky Header / Layout Offset** | [Sticky Master-Detail](../recipes/sticky-master-detail.md)                                            | `[headerOffset]="measuredHeight()"` or `[topOffset]="64"`                                                 |
-| **Drawer / Nested Container**     | [Material Drawer](../recipes/material-drawer.md)                                                      | `[magicScroll]` directly on the scrolling overflow container                                              |
-| **Dynamic Reflow / Accordion**    | [Position Preservation](../concepts/position-preservation.md)                                         | `provideMagicScroll({ preserveOnLayoutChange: true })`                                                    |
+| Requirement / Scenario             | Recommended Recipe                                                                                    | Key Configuration / API                                                                                   |
+| :--------------------------------- | :---------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------- |
+| **Static Navigation & Spy**        | [Anchor Navigation](../recipes/scroll-to-anchor.md)                                                   | `[magicScroll]`, `#scroll="magicScroll"`, `scroll.activeAnchor()`, `scroll.scrollTo(id, { focus: true })` |
+| **Async Data (Angular Resource)**  | [rxResource Integration](../recipes/rx-resource.md)                                                   | `[scrollSource]="resource"`, `[scrollAnchor]="item.id"`                                                   |
+| **Async Data (Signal State)**      | [NgRx Signal Store](../recipes/ngrx-signal-store.md) / [TanStack Query](../recipes/tanstack-query.md) | `[scrollSource]="store.items"` or `[scrollSource]="query.data"`                                           |
+| **Appended / Paginated Lists**     | [Paginated Lists](../recipes/paginated-lists.md)                                                      | `[scrollSource]="items()"`, automatic top-anchor retention during append                                  |
+| **Cross-Route Return**             | [Return to List](../recipes/return-to-list.md)                                                        | Browser history popstate auto-restoration                                                                 |
+| **Sticky Header / Layout Offset**  | [Sticky Master-Detail](../recipes/sticky-master-detail.md)                                            | `[headerOffset]="measuredHeight()"` or `[topOffset]="64"`                                                 |
+| **Drawer / Nested Container**      | [Material Drawer](../recipes/material-drawer.md)                                                      | `[magicScroll]` directly on the scrolling overflow container                                              |
+| **Dynamic Reflow / Accordion**     | [Position Preservation](../concepts/position-preservation.md)                                         | `provideMagicScroll({ preserveOnLayoutChange: true })`                                                    |
+| **Responsive Grid / Passive Sort** | [Responsive Grid](../recipes/responsive-grid/)                                                        | Stable IDs, `restoreOnDataChange: false`, `preserveOnLayoutChange: false`, `preserveOnResize: true`       |
 
 ## Core Integration Rules & Common Pitfalls
 
@@ -86,6 +87,7 @@ Select the appropriate recipe and configuration based on application requirement
 
 - Enable `preserveOnLayoutChange: true` to prevent content jumps when accordions toggle, images load, or forms expand above the user's viewport.
 - The library tracks section-relative displacement to preserve the exact reading position without layout thrashing.
+- For a sortable grid, keep `scrollSource` connected for explicit restoration and disable later data and content-layout corrections on that region. Preserve the fragment on the sort navigation; Back/Forward can restore it even when its value has not changed.
 
 ## Upgrade & Migration Workflow
 

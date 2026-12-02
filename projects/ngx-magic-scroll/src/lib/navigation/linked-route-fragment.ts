@@ -90,15 +90,24 @@ export function linkedRouteFragment(): WritableSignal<string | null | undefined>
 
   if (canProtectNavigation) {
     events?.pipe(takeUntilDestroyed(destroyRef)).subscribe((event) => {
-      if (deferredPath === undefined) return;
-
       if (event instanceof NavigationEnd) {
+        const navigation = untracked(() => currentNavigation());
+        if (navigation?.id === event.id && navigation.trigger === 'popstate') {
+          // ActivatedRoute does not emit when history restores the same fragment. Explicitly
+          // discard the old writable value so a pending spy cannot replace that history entry.
+          deferredPath = undefined;
+          actualFragment.set(untracked(fragment));
+          return;
+        }
+        if (deferredPath === undefined) return;
         // A query-only navigation keeps the same route, so its scroll position remains relevant.
         const samePath = pathKey(router, event.urlAfterRedirects) === deferredPath;
         deferredPath = undefined;
         if (samePath) publishDeferredWhenNeeded();
         return;
       }
+
+      if (deferredPath === undefined) return;
 
       if (
         event instanceof NavigationCancel ||

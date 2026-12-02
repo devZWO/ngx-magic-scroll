@@ -9,14 +9,14 @@ After initial restoration, content and layout can shift dynamically due to async
 
 ## Different causes have different policies
 
-| Cause                                          | Target                       | Displacement policy                                      | Default behavior                                                |
-| ---------------------------------------------- | ---------------------------- | -------------------------------------------------------- | --------------------------------------------------------------- |
-| Initial ready render                           | Fragment from URL snapshot   | Aligned to heading (`displacement = 0`)                  | Restore once, instantly (unless user cancelled via interaction) |
-| Explicit `scrollTo()`                          | Requested anchor             | Aligned to heading (`displacement = 0`)                  | Scroll smoothly                                                 |
-| External router fragment change                | Route destination anchor     | Aligned to heading (`displacement = 0`)                  | Restore instantly                                               |
-| Later ready source change                      | Current live visible section | Preserves saved pixel displacement (`savedDisplacement`) | Correct instantly without resetting to section top              |
-| Window resize or measured header-height change | Current live visible section | Preserves saved pixel displacement (`savedDisplacement`) | Realign instantly to maintain section pixel offset              |
-| Region content reflow (layout expansion/image) | Current live visible section | Preserves saved pixel displacement (`savedDisplacement`) | Opt-in (`preserveOnLayoutChange: true`); coalesced via rAF      |
+| Cause                                             | Target                       | Displacement policy                                      | Default behavior                                                              |
+| ------------------------------------------------- | ---------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Initial ready render                              | Fragment from URL snapshot   | Aligned to heading (`displacement = 0`)                  | Restore once, instantly (unless user cancelled via interaction)               |
+| Explicit `scrollTo()`                             | Requested anchor             | Aligned to heading (`displacement = 0`)                  | Scroll smoothly                                                               |
+| External router fragment change                   | Route destination anchor     | Aligned to heading (`displacement = 0`)                  | Restore instantly                                                             |
+| Later ready source change                         | Current live visible section | Preserves saved pixel displacement (`savedDisplacement`) | Correct instantly without resetting to section top                            |
+| Window, scroll viewport or measured header resize | Current live anchor ID       | Preserves saved pixel displacement (`savedDisplacement`) | Coalesce resize events and keep the same anchor as far as scroll limits allow |
+| Region content reflow (layout expansion/image)    | Current live visible section | Preserves saved pixel displacement (`savedDisplacement`) | Opt-in (`preserveOnLayoutChange: true`); coalesced via rAF                    |
 
 The distinction between initial URL fragments, live visible sections, and intentional user navigation ensures seamless reading continuity. When reading halfway through a 1200px card, layout reflows preserve the section's relative pixel position rather than resetting to the card header.
 
@@ -145,5 +145,6 @@ Provider defaults are inherited through Angular's injector hierarchy. Region `sc
 - [Data readiness and restoration](../data-readiness-and-restoration/) explains initial restoration, user cancellation, and the event lifecycle diagram.
 - [Sticky master–detail](../../recipes/sticky-master-detail/) shares the measured offset with a sticky sidebar.
 - [Paginated lists](../../recipes/paginated-lists/) shows data updates and optional correction disabling.
+- [Responsive reading position](../responsive-reading-position/) explains how resize preservation differs from passive sorting.
 - [MagicScrollOptions](../../api/interfaces/magicscrolloptions/) documents configuration defaults and visibility rules.
 - [MagicScrollToOptions](../../api/type-aliases/magicscrolltooptions/) documents per-action overrides.

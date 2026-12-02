@@ -141,4 +141,5 @@ Override defaults for an individual scroll region with `scrollOptions`:
 
 - [Concepts](../concepts/): understand anchor ownership and scroll containers, then explore URL state, restoration and layout changes.
 - [Anchor navigation](../recipes/scroll-to-anchor/): explicit anchors, navigation highlighting and per-action options.
+- [Responsive card grid](../recipes/responsive-grid/): keep the same card across breakpoints and sort without a scroll jump.
 - [API reference](../api/readme/): directives, configuration and supported data source types.

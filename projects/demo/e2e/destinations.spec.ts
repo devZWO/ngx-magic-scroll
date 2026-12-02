@@ -10,7 +10,9 @@ const atScrollEnd = (page: Page) =>
     .poll(() =>
       page
         .locator('.viewport')
-        .evaluate((el) => el.scrollTop > 0 && el.scrollHeight - el.clientHeight - el.scrollTop <= 1),
+        .evaluate(
+          (el) => el.scrollTop > 0 && el.scrollHeight - el.clientHeight - el.scrollTop <= 1,
+        ),
     )
     .toBe(true);
 

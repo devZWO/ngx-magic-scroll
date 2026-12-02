@@ -56,6 +56,7 @@ export default defineConfig({
               label: 'Layouts and changing content',
               items: [
                 { slug: 'recipes/sticky-master-detail' },
+                { slug: 'recipes/responsive-grid' },
                 { slug: 'recipes/material-drawer' },
                 { slug: 'recipes/paginated-lists' },
               ],

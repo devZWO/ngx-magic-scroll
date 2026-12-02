@@ -6,7 +6,7 @@
 [![NPM Version](https://img.shields.io/npm/v/@devzwo/ngx-magic-scroll?style=flat-square)](https://npmjs.org/package/@devzwo/ngx-magic-scroll)
 [![License](https://img.shields.io/npm/l/%40devzwo%2Fngx-magic-scroll?style=flat-square)](https://github.com/devZWO/ngx-magic-scroll/blob/main/LICENSE)
 
-Anchor scrolling, URL synchronization and position restoration for Angular. **Pre-release:** the implementation is being extracted and its public API is not yet stable. No npm release has been made from this repository.
+Anchor scrolling, URL synchronization and position restoration for Angular.
 
 ## Simplified API
 
@@ -17,15 +17,17 @@ All descendant IDs are anchors by default; `scrollAnchor` is optional.
 restoration/interaction behavior. Region and per-call options can override them.
 
 See the [library README](projects/ngx-magic-scroll/README.md) for examples and the migration guide.
-Low-level scrolling and reactive helpers are internal. All four demos use the facade; 27 E2E scenarios
-cover navigation and restoration behavior in Chromium, Firefox and WebKit (81 runs).
+Low-level scrolling and reactive helpers are internal. Playwright checks navigation and
+restoration in Chromium, Firefox and WebKit.
 
 Scroll-spy fragment writes yield to in-flight Router navigations, so scrolling cannot supersede a pending guard, resolver or lazy route load.
+
+In responsive row-based grids, resizing keeps the same card and its achievable distance from the reading line. Passive query-driven sorting need not reposition the viewport. See the [responsive grid recipe](docs/src/content/docs/recipes/responsive-grid.md) or [try the demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/responsive-grid).
 
 ## Workspace
 
 - `projects/ngx-magic-scroll`: publishable `@devzwo/ngx-magic-scroll` library (the Angular project retains its original local name).
-- `projects/demo`: four routed demos: document sync, navigation restoration, Material drawer with rxResource, and master–detail with document scrolling and a dynamic sticky header.
+- `projects/demo`: routed examples for document sync, navigation restoration, Material drawers, sticky master–detail, deliberate destinations and responsive grids.
 - `projects/demo/e2e`: Playwright tests.
 - `docs`: Astro/Starlight documentation with API pages generated from TypeScript comments.
 - `.github/workflows`: validation, GitHub Pages deployment, and npm release.

@@ -6,14 +6,17 @@
   <nav aria-label="Examples">
     <a routerLink="/document">Document</a><a routerLink="/navigation">Navigation</a
     ><a routerLink="/drawer">Material Drawer</a><a routerLink="/master-detail">Master–Detail</a
-    ><a routerLink="/destinations">Destinations</a>
+    ><a routerLink="/destinations">Destinations</a
+    ><a routerLink="/responsive-grid">Responsive Grid</a>
   </nav>
   <a class="docs-link" href="https://devzwo.github.io/ngx-magic-scroll/">Documentation</a>
 </header>
-<p>
-  Aborted navigations:
-  <output aria-live="polite" aria-label="Aborted navigation count">{{
-    abortedNavigationCount()
-  }}</output>
-</p>
+<aside aria-label="Navigation diagnostics">
+  <p>
+    Aborted navigations:
+    <output aria-live="polite" aria-label="Aborted navigation count">{{
+      abortedNavigationCount()
+    }}</output>
+  </p>
+</aside>
 <main><router-outlet /></main>
