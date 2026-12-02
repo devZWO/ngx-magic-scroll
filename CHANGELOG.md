@@ -5,12 +5,13 @@
 ### Features
 
 - Support responsive row-based grids ([#21](https://github.com/devZWO/ngx-magic-scroll/issues/21)): ordinary scrolling chooses the first eligible card in the relevant row in DOM order, while window, scroll viewport and header resizes retain the active card ID and its achievable distance from the reading line.
-- Add a [responsive grid demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/responsive-grid) and a [type-checked recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/responsive-grid/) for stable IDs and passive query sorting. Masonry and visual ordering that diverges from DOM order are not supported.
+- Add `MagicScrollDirective.resetToStartAfter()` for explicitly resetting only the owning scroll container after a successful content update and a ready render, without moving focus. Existing options and defaults are unchanged; no migration is required.
+- Add a [responsive grid demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/responsive-grid), a static [content-update comparison](https://devzwo.github.io/ngx-magic-scroll/concepts/responsive-reading-position/#choose-a-behavior-for-content-updates) and a [type-checked recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/responsive-grid/) covering both sorting contexts. Masonry and visual ordering that diverges from DOM order are not supported.
 
 ### Bug Fixes & Behavioral Changes
 
 - Restore Back/Forward destinations after the source and DOM are ready even if the fragment is unchanged, and prevent older scroll-spy writes from replacing the restored history entry.
-- With data and content-layout preservation disabled on a sortable region, a same-route query-only change remeasures after render without scrolling or moving focus. Spy updates preserve query parameters and replace, rather than add, a history entry. No new public API or migration is required.
+- With data and content-layout preservation disabled on a sortable region, a same-route query-only change remeasures after render without scrolling or moving focus. Spy updates preserve query parameters and replace, rather than add, a history entry.
 
 ## Release v1.2.0 (2026-11-11)
 

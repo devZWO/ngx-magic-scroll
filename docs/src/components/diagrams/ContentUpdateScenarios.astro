@@ -1,0 +1,146 @@
+---
+const listItems = ['Item 7', 'Item 8', 'Item 9', 'Item 10'];
+const documentItems = ['Item 1', 'Item 2', 'Item 3', 'Item 4'];
+---
+
+<div class="scenarios not-content">
+  <figure class="panel">
+    <figcaption>
+      <strong>Independent scroll region</strong>
+      <span><span aria-hidden="true">↑</span> Reset to start</span>
+    </figcaption>
+    <div class="frame">
+      <div class="sort">Sort by <span aria-hidden="true">▾</span></div>
+      <div class="boundary list-boundary">
+        <p>List scroll container · scrolled down</p>
+        <ul class="items">
+          {listItems.map((item) => <li>{item}</li>)}
+        </ul>
+        <span class="track" aria-hidden="true"></span>
+      </div>
+    </div>
+    <p>Reset the list without moving the surrounding document.</p>
+  </figure>
+
+  <figure class="panel">
+    <figcaption>
+      <strong>Continuous document</strong>
+      <span><span aria-hidden="true">↔</span> No correction</span>
+    </figcaption>
+    <div class="frame">
+      <div class="boundary document-boundary">
+        <p>Document scroll container</p>
+        <p class="earlier">Earlier document content</p>
+        <p class="collection">Collection</p>
+        <div class="sort">Sort by <span aria-hidden="true">▾</span></div>
+        <ul class="items">
+          {documentItems.map((item) => <li>{item}</li>)}
+        </ul>
+        <span class="track" aria-hidden="true"></span>
+      </div>
+    </div>
+    <p>Reorder items without initiating a scroll correction.</p>
+  </figure>
+</div>
+
+<style>
+  .scenarios {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+    gap: 1rem;
+    color: var(--sl-color-white);
+    font-size: var(--sl-text-sm);
+  }
+
+  .panel {
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    gap: 0.75rem;
+    margin: 0;
+    min-inline-size: 0;
+    padding: 0.75rem;
+    border: 1px solid var(--sl-color-gray-4);
+    border-radius: 0.75rem;
+    background: var(--sl-color-bg);
+    overflow-wrap: anywhere;
+  }
+
+  figcaption {
+    display: grid;
+    gap: 0.25rem;
+  }
+
+  figcaption > span {
+    color: var(--sl-color-text-accent);
+    font-weight: 600;
+  }
+
+  p {
+    margin: 0;
+  }
+
+  .frame,
+  .boundary {
+    display: grid;
+    align-content: start;
+    gap: 0.5rem;
+  }
+
+  .boundary {
+    position: relative;
+    padding: 0.5rem 1.5rem 0.5rem 0.5rem;
+    border: 2px solid var(--sl-color-gray-2);
+    border-radius: 0.5rem;
+  }
+
+  .list-boundary {
+    margin-block-start: 0.5rem;
+  }
+
+  .sort,
+  .earlier,
+  li {
+    padding: 0.25rem 0.5rem;
+    border-radius: 0.25rem;
+    background: var(--sl-color-gray-6);
+  }
+
+  .sort {
+    justify-self: start;
+    border: 1px solid var(--sl-color-gray-3);
+  }
+
+  .collection {
+    font-weight: 600;
+  }
+
+  .items {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.25rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .track {
+    position: absolute;
+    inset: 0.5rem 0.35rem 0.5rem auto;
+    inline-size: 0.45rem;
+    border-radius: 1rem;
+    background: var(--sl-color-gray-5);
+  }
+
+  .track::before {
+    position: absolute;
+    inset: 35% 0 auto;
+    block-size: 28%;
+    border-radius: inherit;
+    background: var(--sl-color-gray-2);
+    content: '';
+  }
+
+  .list-boundary .track::before {
+    inset-block-start: 62%;
+  }
+</style>

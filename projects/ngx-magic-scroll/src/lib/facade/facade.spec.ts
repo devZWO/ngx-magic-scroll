@@ -6,6 +6,7 @@ import {
   DefaultUrlSerializer,
   NavigationCancel,
   NavigationEnd,
+  NavigationStart,
   Router,
   type RouterEvent,
   type UrlTree,
@@ -22,6 +23,10 @@ import {
 import { NO_SCROLL_SOURCE, readScrollSource, ScrollSource } from './scroll-source';
 import { ScrollService } from '../navigation/scroll-service';
 import { NearestAnchorProvider } from '../navigation/nearest-anchor.provider';
+import {
+  MAGIC_SCROLL_ORIGIN_KEY,
+  MAGIC_SCROLL_ORIGIN_SCROLL_SPY,
+} from '../navigation/linked-route-fragment';
 
 const rect = (top: number, height = 30) => ({
   top,
@@ -41,6 +46,12 @@ class Observer {
   constructor(readonly callback: (entries?: unknown[]) => void) {
     Observer.instances.push(this);
   }
+}
+
+function deferredCommit() {
+  let resolve!: (value: boolean) => void;
+  const promise = new Promise<boolean>((settle) => (resolve = settle));
+  return { promise, resolve };
 }
 
 beforeEach(() => {
@@ -272,6 +283,167 @@ function setup(fragment: string | null = 'item-1', initialId?: number) {
   };
   return { fixture, host, container, region, render, scroll, routeFragment, router };
 }
+
+it('resets only the owning container after commit and readiness, then resumes the spy and resize', async () => {
+  vi.useFakeTimers();
+  const { host, container, region, render, scroll, router } = setup();
+  host.options.set({ anchorPrefixes: ['item-'], preserveOnLayoutChange: true, debounceTime: 0 });
+  host.source.set([1]);
+  render();
+  scroll.scroll.mockClear();
+  const docScroll = (document.documentElement.scrollTo = vi.fn());
+  const reset = (container.scrollTo = vi.fn(() => {
+    container.scrollTop = 0;
+  }));
+  container.scrollTop = 300;
+  const sort = document.createElement('button');
+  container.before(sort);
+  sort.focus();
+  const commit = deferredCommit();
+  const request = host.scroll().resetToStartAfter(() => commit.promise);
+  host.source.set(undefined);
+  render();
+  window.dispatchEvent(new Event('resize'));
+  commit.resolve(true);
+  await request;
+  render();
+  expect(reset).not.toHaveBeenCalled();
+
+  host.source.set([2]);
+  region.querySelector<HTMLElement>('#item-1')!.getBoundingClientRect = () => rect(900);
+  render();
+  expect(reset).toHaveBeenCalledExactlyOnceWith({ top: 0, behavior: 'instant' });
+  expect(docScroll).not.toHaveBeenCalled();
+  expect(scroll.scroll).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(sort);
+  await vi.advanceTimersByTimeAsync(0);
+  render();
+  expect(host.scroll().activeAnchor()).toBe('item-2');
+  expect(router.navigateByUrl).toHaveBeenCalledWith(
+    undefined,
+    expect.objectContaining({ replaceUrl: true }),
+  );
+
+  window.dispatchEvent(new Event('resize'));
+  await vi.advanceTimersToNextFrame();
+  expect(scroll.scroll).toHaveBeenCalledWith('item-2', expect.anything());
+});
+
+it('does not replay resets after overlap, interruption, history, failure or destruction', async () => {
+  const { host, container, render, fixture, router } = setup();
+  host.source.set([1]);
+  render();
+  const reset = (container.scrollTo = vi.fn());
+  const first = deferredCommit();
+  const stale = host.scroll().resetToStartAfter(() => first.promise);
+  await host.scroll().resetToStartAfter(() => false);
+  first.resolve(true);
+  await stale;
+  await expect(
+    host.scroll().resetToStartAfter(() => Promise.reject(new Error('failed'))),
+  ).rejects.toThrow('failed');
+
+  await host.scroll().resetToStartAfter(() => true);
+  container.dispatchEvent(new Event('wheel'));
+  render();
+  await host.scroll().resetToStartAfter(() => true);
+  router.setNavigation({}, 'popstate', 2);
+  router.events.next(new NavigationStart(2, '/test?query=2#item-1', 'popstate'));
+  render();
+  expect(reset).not.toHaveBeenCalled();
+
+  await host.scroll().resetToStartAfter(() => true);
+  render();
+  expect(reset).toHaveBeenCalledTimes(1);
+
+  const last = deferredCommit();
+  const destroyed = host.scroll().resetToStartAfter(() => last.promise);
+  fixture.destroy();
+  last.resolve(true);
+  await destroyed;
+  expect(reset).toHaveBeenCalledTimes(1);
+});
+
+it('resets a document-owned region without aligning a first anchor', async () => {
+  const { host, render } = setup(null);
+  host.overflow.set('visible');
+  host.source.set([]);
+  render();
+  const reset = (document.documentElement.scrollTo = vi.fn());
+  await host.scroll().resetToStartAfter(() => true);
+  render();
+  expect(reset).toHaveBeenCalledExactlyOnceWith({ top: 0, behavior: 'instant' });
+});
+
+it('allows the update query navigation but yields to a newer explicit fragment', async () => {
+  const { host, container, render, scroll, router } = setup();
+  host.source.set([1]);
+  render();
+  const reset = (container.scrollTo = vi.fn());
+  const begin = (id: number, url: string) => {
+    router.setNavigation({}, 'imperative', id);
+    router.events.next(new NavigationStart(id, url, 'imperative'));
+  };
+  await host.scroll().resetToStartAfter(() => {
+    const url = '/test?query=2#item-1';
+    begin(1, url);
+    router.events.next(new NavigationEnd(1, url, url));
+    return true;
+  });
+  render();
+  expect(reset).toHaveBeenCalledTimes(1);
+
+  const update = deferredCommit();
+  const pending = host.scroll().resetToStartAfter(() => update.promise);
+  const url = '/test?query=3#item-2';
+  begin(2, url);
+  update.resolve(true);
+  await pending;
+  render();
+  expect(reset).toHaveBeenCalledTimes(1);
+  router.events.next(new NavigationEnd(2, url, url));
+  render();
+  expect(scroll.scroll).toHaveBeenLastCalledWith('item-2', expect.anything());
+});
+
+it('abandons a committed reset when a guarded route change starts with the same fragment', async () => {
+  const { host, container, render, router } = setup();
+  host.source.set([1]);
+  render();
+  const reset = (container.scrollTo = vi.fn());
+  await host.scroll().resetToStartAfter(() => true);
+
+  const url = '/other?query=2#item-1';
+  router.setNavigation({}, 'imperative', 1);
+  router.events.next(new NavigationStart(1, url, 'imperative'));
+  render();
+  expect(reset).not.toHaveBeenCalled();
+
+  router.events.next(new NavigationCancel(1, url, 'guard rejected'));
+  await host.scroll().resetToStartAfter(() => true);
+  render();
+  expect(reset).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a pending reset when an earlier scroll-spy write starts', async () => {
+  const { host, container, render, router } = setup();
+  host.source.set([1]);
+  render();
+  const reset = (container.scrollTo = vi.fn());
+  await host.scroll().resetToStartAfter(() => true);
+
+  const url = '/test?query=1#item-2';
+  router.setNavigation(
+    { info: { [MAGIC_SCROLL_ORIGIN_KEY]: MAGIC_SCROLL_ORIGIN_SCROLL_SPY } },
+    'imperative',
+    1,
+  );
+  router.events.next(new NavigationStart(1, url, 'imperative'));
+  router.events.next(new NavigationEnd(1, url, url));
+  render();
+
+  expect(reset).toHaveBeenCalledTimes(1);
+});
 
 it('restores a same-fragment popstate only after readiness and the target DOM are available', async () => {
   const { host, region, render, scroll, router } = setup('item-2');

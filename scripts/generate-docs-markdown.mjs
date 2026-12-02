@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mdxToMarkdown } from './mdx-to-markdown.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const docsDistDir = resolve(root, 'docs/dist');
@@ -115,14 +116,7 @@ for (const filePath of allContentFiles) {
     const destRel = relPath.replace(/\.mdx$/, '.md');
     const dest = resolve(docsDistDir, destRel);
     mkdirSync(dirname(dest), { recursive: true });
-    let content = readFileSync(filePath, 'utf8');
-    // Strip Astro JSX components like <CardGrid>, <Card ...>, </CardGrid>
-    content = content
-      .replace(/import\s+[^;]+;\s*\n/g, '')
-      .replace(/<CardGrid[^>]*>/g, '')
-      .replace(/<\/CardGrid>/g, '')
-      .replace(/<Card\s+title="([^"]+)"[^>]*>/g, '### $1\n')
-      .replace(/<\/Card>/g, '');
+    const content = mdxToMarkdown(readFileSync(filePath, 'utf8'));
     writeFileSync(dest, content, 'utf8');
     exportedCount++;
 

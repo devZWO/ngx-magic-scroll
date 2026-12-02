@@ -3,18 +3,25 @@ import { expect, Page } from '@playwright/test';
 import { test } from './fixtures';
 
 const route = '/#/responsive-grid';
+const documentRoute = `${route}/document`;
 const viewport = (page: Page) => page.getByRole('region', { name: /Card viewport/ });
 const card = (page: Page, id: number) => page.locator(`#grid-card-${id}`);
 const scrollTop = (page: Page) => viewport(page).evaluate((el) => el.scrollTop);
 const historyLength = (page: Page) => page.evaluate(() => history.length);
+const documentScrollTop = (page: Page) => page.evaluate(() => window.scrollY);
 
-function offset(page: Page, id: number, pixels: number) {
+function offset(page: Page, id: number, pixels: number, continuous = false) {
   return expect
     .poll(() =>
-      card(page, id).evaluate((el, expected) => {
-        const line = document.querySelector('#grid-reading-line')!.getBoundingClientRect().bottom;
-        return Math.abs(el.getBoundingClientRect().top - line - expected);
-      }, pixels),
+      card(page, id).evaluate(
+        (el, args) => {
+          const line = args.continuous
+            ? 0
+            : document.querySelector('#grid-reading-line')!.getBoundingClientRect().bottom;
+          return Math.abs(el.getBoundingClientRect().top - line - args.pixels);
+        },
+        { pixels, continuous },
+      ),
     )
     .toBeLessThan(2);
 }
@@ -75,30 +82,66 @@ test('preserves a non-leading card and its reading displacement through 3 → 2 
   await expect(page).toHaveURL(/keep=yes#grid-card-7$/);
 });
 
-test('sorting only changes query state; the spy replaces the fragment without moving scroll or focus', async ({
+test('sorting a partly visible document section does not move the document or focus', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 500 });
+  await page.goto(`${documentRoute}?keep=yes#grid-card-1`);
+  await offset(page, 1, 0, true);
+  const sort = page.getByRole('combobox', { name: 'Sort cards' });
+  await sort.evaluate((el) =>
+    window.scrollBy({ top: el.getBoundingClientRect().top - 60, behavior: 'instant' }),
+  );
+  await expect(sort).toBeInViewport();
+  await expect(card(page, 15)).not.toBeInViewport();
+  await sort.focus();
+  const start = await documentScrollTop(page);
+  expect(start).toBeGreaterThan(0);
+  const entries = await historyLength(page);
+  await sort.selectOption('descending');
+  await expect(page.getByTestId('grid-sort-status')).toHaveText('descending');
+  await expect(page.getByRole('article').first()).toHaveAttribute('id', 'grid-card-15');
+  await active(page, 15);
+  await expect(card(page, 1)).not.toBeInViewport();
+  await expect(page).toHaveURL(/keep=yes&sort=descending#grid-card-15$/);
+  expect(Math.abs((await documentScrollTop(page)) - start)).toBeLessThan(2);
+  expect(await historyLength(page)).toBe(entries + 1);
+  await expect(sort).toBeFocused();
+});
+
+test('sorting resets only the independent list, not the surrounding document or focus', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1024, height: 760 });
   await page.goto(`${route}?keep=yes#grid-card-8`);
   await offset(page, 8, 0);
-  const start = await scrollTop(page);
-  const entries = await historyLength(page);
+  expect(await scrollTop(page)).toBeGreaterThan(300);
+  await page.evaluate(() => window.scrollTo({ top: 32, behavior: 'instant' }));
   const sort = page.getByRole('combobox', { name: 'Sort cards' });
   await sort.focus();
+  const outer = await documentScrollTop(page);
+  expect(outer).toBeGreaterThan(0);
+  const entries = await historyLength(page);
   await sort.selectOption('descending');
-  await expect(page.getByTestId('grid-sort-status')).toHaveText('descending');
   await expect(page.getByRole('article').first()).toHaveAttribute('id', 'grid-card-15');
-  await active(page, 9);
-  await expect(page).toHaveURL(/keep=yes&sort=descending#grid-card-9$/);
-  expect(Math.abs((await scrollTop(page)) - start)).toBeLessThan(2);
+  await expect.poll(() => scrollTop(page)).toBe(0);
+  await active(page, 15);
+  await expect(page).toHaveURL(/keep=yes&sort=descending#grid-card-15$/);
+  expect(await documentScrollTop(page)).toBe(outer);
   expect(await historyLength(page)).toBe(entries + 1);
   await expect(sort).toBeFocused();
+
+  await page.getByRole('link', { name: 'Go to card 8' }).click();
+  await offset(page, 8, 0);
+  await page.setViewportSize({ width: 500, height: 760 });
+  await offset(page, 8, 0);
+  await active(page, 8);
 });
 
 test('restores Back and Forward for two sort orders with the same fragment', async ({ page }) => {
-  await page.setViewportSize({ width: 500, height: 760 });
-  await page.goto(`${route}?sort=ascending&keep=yes#grid-card-8`);
-  await offset(page, 8, 0);
+  await page.setViewportSize({ width: 500, height: 360 });
+  await page.goto(`${documentRoute}?sort=ascending&keep=yes#grid-card-8`);
+  await offset(page, 8, 0, true);
   const sort = page.getByRole('combobox', { name: 'Sort cards' });
   await sort.selectOption('descending');
   await expect(page.getByRole('article').first()).toHaveAttribute('id', 'grid-card-15');
@@ -109,13 +152,13 @@ test('restores Back and Forward for two sort orders with the same fragment', asy
     ['forward', 'descending'],
   ] as const) {
     // Move away from alignment while keeping card 8 as the geometric winner.
-    await viewport(page).evaluate((el) => el.scrollBy({ top: -25, behavior: 'instant' }));
-    await offset(page, 8, 25);
+    await page.evaluate(() => window.scrollBy({ top: -25, behavior: 'instant' }));
+    await offset(page, 8, 25, true);
     if (direction === 'back') await page.goBack();
     else await page.goForward();
     await expect(sort).toHaveValue(order);
     await expect(page).toHaveURL(new RegExp(`sort=${order}&keep=yes#grid-card-8$`));
-    await offset(page, 8, 0);
+    await offset(page, 8, 0, true);
     await active(page, 8);
   }
 });
@@ -152,5 +195,17 @@ test('is axe clean and offers labeled controls and a visibly focusable viewport'
   const start = await scrollTop(page);
   await page.keyboard.press('PageDown');
   await expect.poll(() => scrollTop(page)).toBeGreaterThan(start);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
+test('the continuous document is axe clean and its sort has a keyboard focus indicator', async ({
+  page,
+}) => {
+  await page.goto(documentRoute);
+  const sort = page.getByRole('combobox', { name: 'Sort cards' });
+  await page.getByRole('link', { name: 'Continuous document', exact: true }).focus();
+  await page.keyboard.press('Tab');
+  await expect(sort).toBeFocused();
+  await expect(sort).toHaveCSS('outline-style', 'solid');
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });

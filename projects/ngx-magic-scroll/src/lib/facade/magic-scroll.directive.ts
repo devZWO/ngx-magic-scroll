@@ -13,7 +13,13 @@ import {
   untracked,
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, Navigation, NavigationEnd, Router } from '@angular/router';
+import {
+  ActivatedRoute,
+  Navigation,
+  NavigationEnd,
+  NavigationStart,
+  Router,
+} from '@angular/router';
 import { isLibraryNavigation, linkedRouteFragment } from '../navigation/linked-route-fragment';
 import { injectScrollableParentElement } from '../navigation/inject-scrollable-parent';
 import { NearestAnchorProvider } from '../navigation/nearest-anchor.provider';
@@ -229,6 +235,7 @@ export class MagicScrollDirective {
   private lastProcessedFragment = this.initialAnchor;
   private readonly navigationRevision = signal(0);
   private readonly passiveReorder = signal(false);
+  private readonly pendingReset = signal<{ committed: boolean } | null>(null);
 
   private readonly target = signal<HTMLElement | Document | undefined>(undefined);
   private timer?: ReturnType<typeof setTimeout>;
@@ -267,6 +274,25 @@ export class MagicScrollDirective {
     const initialNavigationId = this.currentNavigation()?.id;
     let previousUrl = router.url;
     router.events?.pipe(takeUntilDestroyed(destroyRef)).subscribe((event) => {
+      if (event instanceof NavigationStart && this.pendingReset()) {
+        // A same-fragment query navigation can be the update itself. Do not infer reset intent
+        // from that navigation; only a competing destination can supersede this explicit request.
+        if (!isLibraryNavigation(this.currentNavigation())) {
+          const destination = router.parseUrl(event.url);
+          const fragmentChanged = destination.fragment !== this.lastProcessedFragment;
+          const previous = router.parseUrl(previousUrl);
+          destination.fragment = previous.fragment = null;
+          destination.queryParams = previous.queryParams = {};
+          if (
+            event.navigationTrigger === 'popstate' ||
+            fragmentChanged ||
+            router.serializeUrl(destination) !== router.serializeUrl(previous)
+          ) {
+            this.pendingReset.set(null);
+          }
+        }
+        return;
+      }
       if (!(event instanceof NavigationEnd)) return;
       const nav = this.currentNavigation();
       if (nav?.id !== event.id) return;
@@ -282,6 +308,7 @@ export class MagicScrollDirective {
       // history still represents an explicit destination even when its fragment did not change.
       if (event.id === initialNavigationId) return;
       if (nav.trigger === 'popstate' || target !== previous) {
+        this.pendingReset.set(null);
         this.prepareRouteDestination(target);
         this.navigationRevision.set(event.id);
         return;
@@ -304,6 +331,7 @@ export class MagicScrollDirective {
       this.document.defaultView?.addEventListener('resize', this.onResize);
     });
     destroyRef.onDestroy(() => {
+      this.pendingReset.set(null);
       this.detachListeners();
       this.document.defaultView?.removeEventListener('resize', this.onResize);
       this.discardPendingPublication();
@@ -456,6 +484,20 @@ export class MagicScrollDirective {
       });
     });
 
+    afterRenderEffect(() => {
+      if (!this.pendingReset()?.committed || !readScrollSource(this.scrollSource()).ready) return;
+      untracked(() => {
+        this.pendingReset.set(null);
+        this.prepareRouteDestination(null);
+        const scrollable =
+          this.scrollable() ?? this.document.scrollingElement ?? this.document.documentElement;
+        // An anchor may sit below padding or a header. Reset the scroll offset itself and let
+        // the normal spy choose a visible anchor, including when no scroll event will be emitted.
+        scrollable.scrollTo({ top: 0, behavior: 'instant' });
+        this.onScroll();
+      });
+    });
+
     // Data can become ready before a child renders the reordered cards. Remeasure on child
     // mutations too; unlike a destination retry, this path never calls ScrollService.
     afterRenderEffect((onCleanup) => {
@@ -484,6 +526,7 @@ export class MagicScrollDirective {
 
         if (frag) {
           if (!isLibraryNavigation(nav)) {
+            this.pendingReset.set(null);
             this.prepareRouteDestination(frag);
             const source = this.scrollSource();
             const state = readScrollSource(source);
@@ -496,6 +539,7 @@ export class MagicScrollDirective {
             }
           }
         } else {
+          this.pendingReset.set(null);
           this.prepareRouteDestination(null);
         }
       });
@@ -507,6 +551,7 @@ export class MagicScrollDirective {
       if (
         !this.scrollRevision() ||
         this.publicationSuspensions > 0 ||
+        untracked(this.pendingReset) ||
         this.layoutCorrectionFrameId !== undefined
       )
         return;
@@ -597,6 +642,33 @@ export class MagicScrollDirective {
   }
 
   /**
+   * Requests an instant reset of the owning scroll container after an explicit content update.
+   * Return true from `update` when the new state is committed, or false to skip the reset (for
+   * example, when Router navigation is cancelled). Errors propagate without scheduling a reset.
+   *
+   * The returned promise tracks the update, not the scroll. The reset runs after Angular renders
+   * with a ready `scrollSource`. For separately rendered content, keep that source unready until
+   * the new view is ready. Focus stays where it is and the normal scroll spy reconciles the URL.
+   * A newer reset, destination, user scroll gesture or directive destruction cancels pending work.
+   */
+  async resetToStartAfter(update: () => boolean | Promise<boolean>): Promise<void> {
+    const request = { committed: false };
+    this.pendingReset.set(request);
+    this.discardPendingPublication();
+    this.cancelLayoutPreservation();
+    this.cancelScheduledFocus();
+    let committed = false;
+    try {
+      committed = await update();
+    } finally {
+      if (this.pendingReset() === request) {
+        this.pendingReset.set(committed ? { committed: true } : null);
+        if (!committed) this.onScroll();
+      }
+    }
+  }
+
+  /**
    * Explicitly scrolls the viewport to the target anchor identifier.
    *
    * @param anchor - Target anchor ID (with or without leading `#`).
@@ -632,6 +704,7 @@ export class MagicScrollDirective {
       displacement: 0,
     });
     if (executed) {
+      this.pendingReset.set(null);
       this.passiveReorder.set(false);
       this.liveAnchor.set(clean);
       this.holdDestination(clean);
@@ -672,6 +745,7 @@ export class MagicScrollDirective {
       this.beginSmoothNavigation();
     }
     if (this.execute(this.pendingDestination, { behavior, displacement: 0 })) {
+      this.pendingReset.set(null);
       this.discardPendingPublication();
       this.holdDestination(clean);
       this.savedDisplacement = 0;
@@ -914,7 +988,7 @@ export class MagicScrollDirective {
    * If the active anchor element is no longer present in the DOM, realignment is skipped deterministically.
    */
   private preserve(): void {
-    if (this.initialized && this.layoutCorrectionFrameId === undefined) {
+    if (this.initialized && !this.pendingReset() && this.layoutCorrectionFrameId === undefined) {
       if (this.isSmoothNavigating) {
         this.pendingLayoutPreservation = true;
         return;
@@ -933,7 +1007,7 @@ export class MagicScrollDirective {
    * Batches multiple synchronous or rapid descendant reflows into a single correction per frame.
    */
   private scheduleLayoutPreservation(): void {
-    if (!this.initialized || typeof window === 'undefined') {
+    if (!this.initialized || this.pendingReset() || typeof window === 'undefined') {
       return;
     }
     if (this.isSmoothNavigating) {
@@ -1112,6 +1186,7 @@ export class MagicScrollDirective {
    * and cancel delayed restorations prior to data readiness.
    */
   private readonly onUserIntent = () => {
+    this.pendingReset.set(null);
     this.userInterrupted = true;
     this.pendingDestination = null;
     this.stickyDestination = null;
@@ -1139,14 +1214,7 @@ export class MagicScrollDirective {
       targetEl === this.document.documentElement ||
       (scrollable ? scrollable === targetEl || scrollable.contains(targetEl) : true);
     if (isInsideContext) {
-      this.userInterrupted = true;
-      this.pendingDestination = null;
-      this.stickyDestination = null;
-      this.cancelDestinationRetry();
-      this.cancelScheduledFocus();
-      this.cancelLayoutPreservation();
-      this.cancelSmoothNavigation();
-      this.pendingLayoutPreservation = false;
+      this.onUserIntent();
     }
   };
 
@@ -1189,7 +1257,8 @@ export class MagicScrollDirective {
    * while debouncing `scrollRevision` increments to update the browser URL fragment without thrashing history.
    */
   private readonly onScroll = () => {
-    if (!this.initialized || this.layoutCorrectionFrameId !== undefined) return;
+    if (!this.initialized || this.pendingReset() || this.layoutCorrectionFrameId !== undefined)
+      return;
     if (!this.isSmoothNavigating) {
       const anchor = this.resolveActiveAnchor();
       if (anchor) {

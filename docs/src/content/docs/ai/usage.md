@@ -62,6 +62,7 @@ Select the appropriate recipe and configuration based on application requirement
 | **Drawer / Nested Container**      | [Material Drawer](../recipes/material-drawer.md)                                                      | `[magicScroll]` directly on the scrolling overflow container                                              |
 | **Dynamic Reflow / Accordion**     | [Position Preservation](../concepts/position-preservation.md)                                         | `provideMagicScroll({ preserveOnLayoutChange: true })`                                                    |
 | **Responsive Grid / Passive Sort** | [Responsive Grid](../recipes/responsive-grid/)                                                        | Stable IDs, `restoreOnDataChange: false`, `preserveOnLayoutChange: false`, `preserveOnResize: true`       |
+| **Independent List / Sort Reset**  | [Responsive Grid](../recipes/responsive-grid/)                                                        | `scroll.resetToStartAfter(() => router.navigate(...))` only from the sort action                          |
 
 ## Core Integration Rules & Common Pitfalls
 
@@ -69,7 +70,7 @@ Select the appropriate recipe and configuration based on application requirement
 
 - **Rule**: Pass live reactive signals or resource references to `[scrollSource]`, never evaluated static values in non-reactive contexts.
 - **Pitfall**: Passing `[scrollSource]="resource.value()"` creates a static snapshot if not evaluated inside a reactive signal context; pass `[scrollSource]="resource"` directly when using `ResourceRef` or `rxResource`.
-- **Readiness**: `undefined` indicates loading. Position restoration and fragment navigation wait until data resolves to a defined value (array, object, or `null`).
+- **Readiness**: `undefined` and `null` are unready. For asynchronous sorting, keep the source unready until the requested order is available; an empty array is ready.
 
 ### 2. Anchor Scoping & ID Uniqueness
 
@@ -88,6 +89,7 @@ Select the appropriate recipe and configuration based on application requirement
 - Enable `preserveOnLayoutChange: true` to prevent content jumps when accordions toggle, images load, or forms expand above the user's viewport.
 - The library tracks section-relative displacement to preserve the exact reading position without layout thrashing.
 - For a sortable grid, keep `scrollSource` connected for explicit restoration and disable later data and content-layout corrections on that region. Preserve the fragment on the sort navigation; Back/Forward can restore it even when its value has not changed.
+- Use the [content-update guide](../concepts/responsive-reading-position/) to choose between keeping the anchor, no correction and an explicit reset. Never infer a reset from a query parameter or call it on Back/Forward. The scroll spy reconciles the fragment without adding a history entry.
 
 ## Upgrade & Migration Workflow
 

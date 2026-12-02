@@ -90,6 +90,20 @@ console.log(
   `  ✓ Package file bundle verified (${expectedPackageFiles.length} files present, maintainer docs excluded).`,
 );
 
+const responsiveConcept = 'concepts/responsive-reading-position';
+const siteConcept = readFileSync(resolve(docsDistDir, responsiveConcept, 'index.html'), 'utf8');
+assert.match(siteConcept, /Independent scroll region/);
+assert.match(siteConcept, /Continuous document/);
+for (const exportPath of [
+  resolve(docsDistDir, `${responsiveConcept}.md`),
+  resolve(distPkgDir, `docs/${responsiveConcept}.md`),
+]) {
+  const markdown = readFileSync(exportPath, 'utf8');
+  assert.match(markdown, /reset the list without moving the surrounding document/i);
+  assert.match(markdown, /reorder the items without initiating a scroll correction/i);
+  assert.doesNotMatch(markdown, /ContentUpdateScenarios/);
+}
+
 // 4. Verify local relative markdown links in dist/ngx-magic-scroll
 function scanFiles(dir, filter) {
   const results = [];

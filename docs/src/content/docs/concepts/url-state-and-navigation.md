@@ -88,6 +88,8 @@ See [Data readiness and restoration](../data-readiness-and-restoration/) for the
 
 ## Subsequent router fragment navigation
 
+For query-backed sorting, let the application choose between no correction and an explicit `resetToStartAfter()` call on the owning region. Call the reset only from the sort action, never from replayed query state; see [responsive reading-position restoration](../responsive-reading-position/#sorting-and-history-are-different-actions).
+
 After a successful external fragment navigation, `MagicScrollDirective` restores the target using `behavior.restoration`. Back/Forward also restores a target when the fragment is unchanged, for example when returning to a different sort order. Imperative query-only changes on the same route do not restore the fragment; see the [responsive grid recipe](../../recipes/responsive-grid/) for passive sorting.
 
 To prevent feedback loops between user-driven router navigations and the automatic scroll-spy, the library uses internal origin discrimination:

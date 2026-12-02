@@ -22,7 +22,7 @@ restoration in Chromium, Firefox and WebKit.
 
 Scroll-spy fragment writes yield to in-flight Router navigations, so scrolling cannot supersede a pending guard, resolver or lazy route load.
 
-In responsive row-based grids, resizing keeps the same card and its achievable distance from the reading line. Passive query-driven sorting need not reposition the viewport. See the [responsive grid recipe](docs/src/content/docs/recipes/responsive-grid.md) or [try the demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/responsive-grid).
+In responsive row-based grids, resizing keeps the same card and its achievable distance from the reading line. Sorting can leave a continuous document in place or explicitly reset only an independent list with `resetToStartAfter()`. See the [responsive grid recipe](docs/src/content/docs/recipes/responsive-grid.md) or [try both layouts](https://devzwo.github.io/ngx-magic-scroll/demo/#/responsive-grid).
 
 ## Workspace
 

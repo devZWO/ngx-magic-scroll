@@ -145,6 +145,6 @@ Provider defaults are inherited through Angular's injector hierarchy. Region `sc
 - [Data readiness and restoration](../data-readiness-and-restoration/) explains initial restoration, user cancellation, and the event lifecycle diagram.
 - [Sticky master–detail](../../recipes/sticky-master-detail/) shares the measured offset with a sticky sidebar.
 - [Paginated lists](../../recipes/paginated-lists/) shows data updates and optional correction disabling.
-- [Responsive reading position](../responsive-reading-position/) explains how resize preservation differs from passive sorting.
+- [Responsive reading-position restoration](../responsive-reading-position/) compares keeping the anchor, skipping content corrections and explicitly resetting an independent scroll container. Resize preservation is independent of these content-update choices.
 - [MagicScrollOptions](../../api/interfaces/magicscrolloptions/) documents configuration defaults and visibility rules.
 - [MagicScrollToOptions](../../api/type-aliases/magicscrolltooptions/) documents per-action overrides.

@@ -1,0 +1,57 @@
+---
+title: Responsive reading-position restoration
+description: Understand how row-based grids choose and preserve a reading anchor through resizing, sorting and history navigation.
+sidebar:
+  order: 5
+---
+
+import ContentUpdateScenarios from '../../../components/diagrams/ContentUpdateScenarios.astro';
+
+A card's stable ID identifies the content the user is reading. Its column or row index does not. Use stable, document-unique IDs and render the cards in the same DOM order in which users are meant to read and tab through them.
+
+## Scrolling selects a row; resizing keeps a card
+
+On ordinary scrolling, the usual containment and reading-line rules pick the relevant row. Of the side-by-side cards in that row, the first card in DOM order that overlaps the reading area wins, even if a shorter neighbor is fully visible. Tops within one CSS pixel can share a row. The tolerance is not chained, and nested or horizontally overlapping anchors are not treated as side-by-side cards.
+
+With `preserveOnResize` enabled (the default), a window, scroll viewport or measured header resize keeps the same card ID—even when the new column count places it behind another card. The library retains the card's pixel distance from the top reading boundary where the scroll limits allow. It does not move focus. The correction's own scroll event does not select a different card; the next user scroll resumes geometric selection. If the card disappears, the library measures what's visible instead of waiting for it to return.
+
+## Choose a behavior for content updates
+
+| Intent                      | What the library does                                                                                     | How to opt in                                                                                              |
+| --------------------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Preserve the current anchor | Corrects the scroll offset to keep the same item near the reading line, subject to scroll limits.         | `restoreOnDataChange` defaults to `true`; use `preserveOnLayoutChange: true` for observed content reflows. |
+| No correction               | Leaves the scroll offset to the browser and remeasures what is visible after the update.                  | Set `restoreOnDataChange: false` and `preserveOnLayoutChange: false` on the region.                        |
+| Reset to start              | Resets only the owning scroll container to offset zero after the committed content is ready and rendered. | Call `resetToStartAfter(update)` from the action that updates this collection.                             |
+
+An **independent scroll region** can have a sort control outside the list's scroll container. After the user changes the sort, reset the list without moving the surrounding document. In a **continuous document** the collection, its sort control and earlier content all share the same viewport. Reorder the items without initiating a scroll correction that would take the reader away from the section.
+
+<ContentUpdateScenarios />
+
+These are application choices, not inferences from geometry or a query parameter name. Library defaults are inherited through `provideMagicScroll()`; a region's `scrollOptions` overrides only the supplied fields. `preserveOnLayoutChange` defaults to `false`, and `preserveOnResize` defaults to `true` independently of data and layout settings. The reset is an explicit one-time action, not a new default or inherited policy. `scrollTo()` is for an anchor destination, not for setting the scroll offset to zero.
+
+Neither sort behavior transfers focus. Keep the sort control outside the reordered cards. With no correction, the browser may still adjust its own offset (for example, native scroll anchoring or clamping when content shrinks). The library does not disable those behaviors or control other code that initiates scrolling.
+
+## Sorting and history are different actions
+
+An imperative change to query parameters on the same route with an unchanged fragment does not request fragment restoration. For a reset, return `true` from the update callback only when the change has committed; a Router navigation can return its own `Promise<boolean>`. Return `false` to skip the reset, and keep `scrollSource` unready if the new order is still loading or being rendered separately. The returned promise waits for the callback, not for the scroll. A newer reset, explicit destination, user scroll gesture or region destruction cancels an outstanding reset.
+
+After the content update, the scroll spy remeasures the visible cards and updates the fragment with `replaceUrl`, retaining the query parameters and yielding to in-flight foreign navigation. The application chooses whether the sort itself adds a history entry. Do not invoke the reset in an effect that observes all query changes: it belongs to the user action, not to URL replay.
+
+Deep links, reloads, explicit fragment changes, and Back/Forward with a target fragment do request restoration. The target can wait for the source and DOM to become ready, even when the history entries have the **same fragment** but different query state. A deliberate target at the end of the scroll range stays active while visible, even if it cannot reach the reading line.
+
+```mermaid
+flowchart TD
+    Scroll[Ordinary scroll] --> Row[Choose row and its first visible DOM card]
+    Resize[Viewport or header resize] --> Keep[Keep card ID and pixel distance within scroll limits]
+    Sort[Passive query-only reorder] --> Measure[Measure rendered order without scrolling]
+    ExplicitSort[Explicit list reset] --> Commit[Wait for successful update and ready view]
+    Commit --> Start[Reset only the owning scroll container]
+    Start --> Measure
+    Measure --> Replace[Replace current fragment and keep query state]
+    Destination[Deep link, explicit fragment or browser history] --> Ready[Wait for data and target DOM]
+    Ready --> Restore[Restore the target card]
+```
+
+This behavior applies to row-based grids in document scrolling or a supported scroll container. Masonry, visual order that differs from DOM order (for example CSS `order` or dense placement), and application-specific meanings of query parameters are outside this contract. A layout shift without any observed resize is not a viewport resize.
+
+See the [responsive grid recipe](../../recipes/responsive-grid/) for both integrations and [position preservation](../position-preservation/) for the offset calculation. Try the [independent list](https://devzwo.github.io/ngx-magic-scroll/demo/#/responsive-grid) or the [continuous document](https://devzwo.github.io/ngx-magic-scroll/demo/#/responsive-grid/document).

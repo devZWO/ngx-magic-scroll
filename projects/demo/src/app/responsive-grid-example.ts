@@ -16,15 +16,28 @@ const CARDS = Array.from({ length: 15 }, (_, index) => ({
 
 @Component({
   imports: [MagicScrollDirective, ScrollAnchorDirective, RouterLink],
+  host: { '[class.continuous]': 'continuous' },
   template: `
     <h1>Responsive Grid · Keep your reading position</h1>
-    <p>
-      Scroll the cards, resize the window, or change the sort order. Try Back and Forward after
-      sorting.
-    </p>
+    <nav aria-label="Responsive grid examples">
+      <a routerLink="/responsive-grid">Independent list</a> ·
+      <a routerLink="/responsive-grid/document">Continuous document</a>
+    </nav>
+    @if (continuous) {
+      <section class="document-intro">
+        <h2>Earlier document content</h2>
+        <p>Scroll to the collection below. Its controls and cards share this document viewport.</p>
+        <p>Sorting here does not initiate a scroll correction, so the section stays in context.</p>
+      </section>
+    } @else {
+      <p>
+        Scroll deep into the independent list, then sort from outside it. The list returns to its
+        start without moving the page or changing focus.
+      </p>
+    }
     <div class="grid-controls">
       <label for="grid-sort">Sort cards</label>
-      <select id="grid-sort" [value]="sort()" (change)="setSort($event)">
+      <select id="grid-sort" [value]="sort()" (change)="setSort($event, scroll)">
         <option value="ascending">Ascending</option>
         <option value="descending">Descending</option>
       </select>
@@ -36,8 +49,14 @@ const CARDS = Array.from({ length: 15 }, (_, index) => ({
       <span data-testid="grid-fragment">{{ fragment() ?? 'none' }}</span>
     </p>
 
-    <section class="grid-viewport" tabindex="0" aria-labelledby="grid-reading-line">
-      <h2 id="grid-reading-line" class="grid-reading-line">Card viewport · Reading line</h2>
+    <section
+      [class.grid-viewport]="!continuous"
+      [attr.tabindex]="continuous ? null : 0"
+      aria-labelledby="grid-reading-line"
+    >
+      <h2 id="grid-reading-line" class="grid-reading-line">
+        {{ continuous ? 'Document collection' : 'Card viewport · Reading line' }}
+      </h2>
       <div
         class="card-grid"
         magicScroll
@@ -59,6 +78,12 @@ const CARDS = Array.from({ length: 15 }, (_, index) => ({
         }
       </div>
     </section>
+    <aside class="grid-notes" aria-label="Reading position notes">
+      <p>Resize to reflow the cards, or try a card link, reload, Back and Forward after sorting.</p>
+      <p>
+        The browser's history restores deliberate destinations rather than replaying a sort reset.
+      </p>
+    </aside>
   `,
   styles: `
     .grid-controls,
@@ -67,6 +92,17 @@ const CARDS = Array.from({ length: 15 }, (_, index) => ({
       flex-wrap: wrap;
       align-items: center;
       gap: 0.5rem;
+    }
+    .document-intro {
+      min-block-size: 65vh;
+    }
+    .grid-notes {
+      min-block-size: 45vh;
+    }
+    :host(.continuous) {
+      display: block;
+      /* Disable native scroll anchoring here to make the no-correction demo observable. */
+      overflow-anchor: none;
     }
     .grid-viewport {
       block-size: 390px;
@@ -78,7 +114,7 @@ const CARDS = Array.from({ length: 15 }, (_, index) => ({
       background: #f4f7fb;
       color: #14243a;
     }
-    .grid-reading-line {
+    .grid-viewport .grid-reading-line {
       position: sticky;
       inset-block-start: 0;
       z-index: 1;
@@ -127,6 +163,7 @@ export class ResponsiveGridExample {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly query = toSignal(this.route.queryParamMap, { requireSync: true });
+  readonly continuous = this.route.snapshot.data['continuous'] === true;
   readonly fragment = toSignal(this.route.fragment, { requireSync: true });
   readonly sort = computed(() =>
     this.query().get('sort') === 'descending' ? 'descending' : 'ascending',
@@ -134,20 +171,29 @@ export class ResponsiveGridExample {
   readonly cards = computed(() => (this.sort() === 'descending' ? [...CARDS].reverse() : CARDS));
   readonly options: MagicScrollOptions = {
     anchorSelection: 'explicit',
-    headerSelector: '.grid-reading-line',
-    headerOffset: 1, // The reading line starts inside the viewport's border.
+    headerSelector: this.continuous ? undefined : '.grid-reading-line',
+    headerOffset: this.continuous ? 0 : 1, // Inside the independent viewport's border.
     restoreOnDataChange: false,
     preserveOnLayoutChange: false,
     preserveOnResize: true,
   };
 
-  setSort(event: Event): void {
+  async setSort(event: Event, scroll: MagicScrollDirective): Promise<void> {
     if (!(event.target instanceof HTMLSelectElement)) return;
-    void this.router.navigate([], {
-      relativeTo: this.route,
-      queryParams: { sort: event.target.value },
-      queryParamsHandling: 'merge',
-      preserveFragment: true,
-    });
+    const select = event.target;
+    const sort = select.value;
+    const navigate = () =>
+      this.router.navigate([], {
+        relativeTo: this.route,
+        queryParams: { sort },
+        queryParamsHandling: 'merge',
+        preserveFragment: true,
+      });
+    try {
+      if (this.continuous) await navigate();
+      else await scroll.resetToStartAfter(navigate);
+    } finally {
+      select.value = this.sort();
+    }
   }
 }

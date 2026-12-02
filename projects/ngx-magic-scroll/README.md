@@ -93,7 +93,7 @@ You can also configure strict explicit selection or multiple prefixes:
 
 The second form sets the ID as well. Targets are restricted to their own `magicScroll` region; nested regions own their own anchors. IDs must be unique in the document.
 
-For responsive row-based grids, ordinary scrolling selects the first eligible card in the relevant row in DOM order. Resizing keeps the same card ID, even when its column changes. The [responsive grid recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/responsive-grid/) shows how to sort via query parameters without scrolling and still restore on Back/Forward, including entries with the same fragment.
+For responsive row-based grids, ordinary scrolling selects the first eligible card in the relevant row in DOM order. Resizing keeps the same card ID, even when its column changes. The [responsive grid recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/responsive-grid/) shows passive query sorting in a continuous document and `resetToStartAfter()` for a deliberate sort in an independent list. The reset waits for committed, ready content, scrolls only its own container, and leaves focus alone. Both layouts still restore on Back/Forward, including entries with the same fragment.
 
 ## Supported data sources
 
