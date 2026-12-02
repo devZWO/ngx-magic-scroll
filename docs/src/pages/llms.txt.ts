@@ -10,7 +10,12 @@ export const GET: APIRoute = () => {
 
 - [Agent Guide](/ngx-magic-scroll/ai/usage.md): Concise integration rules, recipes decision guide, and upgrade instructions.
 - [Getting Started](/ngx-magic-scroll/getting-started.md): Installation, quick start, and basic setup.
-- [Changelog](/ngx-magic-scroll/CHANGELOG.md): Release notes, breaking changes, and deprecation notices.
+- [Changelog](/ngx-magic-scroll/CHANGELOG.md): Release notes, including what to verify when upgrading from 1.2.0 to 1.3.0; no code changes are required for that upgrade.
+
+## Sorting and Responsive Grids (v1.3.0+)
+
+- [Responsive Grid recipe](/ngx-magic-scroll/recipes/responsive-grid.md): In a continuous document, use \`restoreOnDataChange: false\` and \`preserveOnLayoutChange: false\` on the sortable region and preserve the fragment on the query update. Keep \`scrollSource\` for deep links and Back/Forward.
+- [Responsive Reading Position](/ngx-magic-scroll/concepts/responsive-reading-position.md): Keep the same card across breakpoints. For an independent list that should return to the top, call \`resetToStartAfter(update)\` from the user action, not on query changes or history replay. Only the list's scroll container resets; focus stays put.
 
 ## Migration Guides
 
@@ -23,7 +28,6 @@ export const GET: APIRoute = () => {
 - [Anchors & Selection](/ngx-magic-scroll/concepts/anchors.md): Implicit ID scanning vs explicit [scrollAnchor].
 - [Data Readiness & Restoration](/ngx-magic-scroll/concepts/data-readiness-and-restoration.md): Asynchronous data handling with signals and resources.
 - [Position Preservation](/ngx-magic-scroll/concepts/position-preservation.md): Preserving scroll position during layout reflows and dynamic content.
-- [Responsive Reading Position](/ngx-magic-scroll/concepts/responsive-reading-position.md): Row selection, resize preservation and history intent for grids.
 - [URL State & Navigation](/ngx-magic-scroll/concepts/url-state-and-navigation.md): Fragment synchronization and browser history coordination.
 
 ## Recipes
@@ -36,7 +40,6 @@ export const GET: APIRoute = () => {
 - [Sticky Master-Detail](/ngx-magic-scroll/recipes/sticky-master-detail.md): Dynamic header measurement and split scrolling.
 - [Material Drawer](/ngx-magic-scroll/recipes/material-drawer.md): Integration with Angular Material drawer containers.
 - [Paginated Lists](/ngx-magic-scroll/recipes/paginated-lists.md): Managing scroll restoration with appended pages.
-- [Responsive Grid](/ngx-magic-scroll/recipes/responsive-grid.md): Preserving a card across breakpoints and sorting without jumps.
 
 ## API Reference
 

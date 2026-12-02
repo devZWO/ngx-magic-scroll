@@ -104,6 +104,37 @@ for (const exportPath of [
   assert.doesNotMatch(markdown, /ContentUpdateScenarios/);
 }
 
+// The same Agent Guide is served from a directory route and as a Markdown file.
+const docsBase = new URL('https://devzwo.github.io/ngx-magic-scroll/');
+const agentHtml = readFileSync(resolve(docsDistDir, 'ai/usage/index.html'), 'utf8');
+const agentBody = agentHtml.split('class="sl-markdown-content">')[1]?.split('<footer')[0];
+assert.ok(agentBody, 'Agent Guide HTML content is missing');
+const agentMarkdown = readFileSync(resolve(docsDistDir, 'ai/usage.md'), 'utf8');
+for (const [route, links] of [
+  ['ai/usage/', agentBody.matchAll(/href="([^"]+)"/g)],
+  ['ai/usage.md', agentMarkdown.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)],
+]) {
+  let checked = 0;
+  for (const [, href] of links) {
+    if (href.startsWith('#')) continue;
+    const target = new URL(href, new URL(route, docsBase));
+    if (target.origin !== docsBase.origin) continue;
+    assert.ok(
+      target.pathname.startsWith(docsBase.pathname),
+      `Link escapes docs in ${route}: ${href}`,
+    );
+    const targetPath = target.pathname.slice(docsBase.pathname.length);
+    const file = targetPath.endsWith('/') ? `${targetPath}index.html` : targetPath;
+    assert.ok(
+      existsSync(resolve(docsDistDir, file)),
+      `Broken Agent Guide link in ${route}: ${href}`,
+    );
+    checked++;
+  }
+  assert.ok(checked > 0, `No local Agent Guide links found in ${route}`);
+  console.log(`  ✓ Agent Guide links in ${route} verified (${checked} links).`);
+}
+
 // 4. Verify local relative markdown links in dist/ngx-magic-scroll
 function scanFiles(dir, filter) {
   const results = [];
