@@ -61,7 +61,11 @@ const OVERLAY_CLOSE_DELAY = 700;
 
     <div class="demo-panel" role="group" aria-label="Orchestrated navigation">
       <label>
-        <input type="checkbox" [checked]="protectFlow()" (change)="protectFlow.set(!protectFlow())" />
+        <input
+          type="checkbox"
+          [checked]="protectFlow()"
+          (change)="protectFlow.set(!protectFlow())"
+        />
         Protect with <code>suspendPublication()</code>
       </label>
       <button type="button" [disabled]="flowRunning()" (click)="openContactViaOverlay()">

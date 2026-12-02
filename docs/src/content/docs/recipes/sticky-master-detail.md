@@ -136,3 +136,4 @@ The layout follows the zwoPRO-inspired demo, but leaves application forms and st
 - [Angular rxResource](../rx-resource/), [NgRx Signal Store](../ngrx-signal-store/) and [TanStack Query](../tanstack-query/) implement the corresponding data sources.
 - [Anchor navigation](../scroll-to-anchor/) explains explicit anchor selection and per-click overrides.
 - [Angular Material Drawer](../material-drawer/) uses a constrained content container instead of document scrolling.
+- [Responsive card grid](../responsive-grid/) keeps a card across column changes and supports passive query-driven sorting.

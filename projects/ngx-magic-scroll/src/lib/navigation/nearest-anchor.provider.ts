@@ -65,6 +65,7 @@ export class NearestAnchorProvider {
    * 3. Prioritizes fully contained anchors (`top >= topBoundary - 1` and `bottom <= bottomBoundary + 1`), selecting the topmost one.
    * 4. Falls back to the anchor that crossed `triggerLine` most recently (`top <= triggerLine + 1`).
    * 5. Falls back to the first anchor if no anchor has crossed the boundary yet.
+   * 6. In the selected row, prefers the first visibly overlapping card in DOM order.
    *
    * @param options - Host element, selector, scroll container and header-offset settings.
    * @returns The active anchor's element ID, or undefined if no eligible element exists.
@@ -98,46 +99,59 @@ export class NearestAnchorProvider {
       !scrollable ||
       scrollable === this.document.documentElement ||
       scrollable === this.document.body;
-    const topBoundary = (isDocument ? 0 : scrollable.getBoundingClientRect().top) + offset;
-    const viewportBottom = isDocument
-      ? (this.document.defaultView?.innerHeight ?? this.document.documentElement.clientHeight)
-      : scrollable.getBoundingClientRect().bottom;
+    const containerRect = isDocument ? undefined : scrollable.getBoundingClientRect();
+    const topBoundary = (containerRect?.top ?? 0) + offset;
+    const viewportBottom =
+      containerRect?.bottom ??
+      this.document.defaultView?.innerHeight ??
+      this.document.documentElement.clientHeight;
     const bottomBoundary = Math.max(
       topBoundary,
       viewportBottom - Math.max(0, options?.bottomOffset ?? 0),
     );
 
-    // 1. Check for fully contained anchors (entire element inside visible reading area)
-    const containedAnchors = anchors.filter((el) => {
-      const rect = el.getBoundingClientRect();
-      return rect.top >= topBoundary - 1 && rect.bottom <= bottomBoundary + 1;
-    });
-
-    if (containedAnchors.length > 0) {
-      // Topmost fully visible anchor
-      const topmostContained = containedAnchors.reduce((best, el) =>
-        el.getBoundingClientRect().top < best.getBoundingClientRect().top ? el : best,
-      );
-      return topmostContained.id;
-    }
-
-    // 2. Reading line fallback: Anchor that crossed triggerLine most recently
+    // The original containment/reading-line priority selects a row, not necessarily its first card.
     const threshold = Math.max(0, Math.min(1, options?.activationThreshold ?? 0));
     const triggerLine = topBoundary + (bottomBoundary - topBoundary) * threshold;
-    const passedAnchors = anchors.filter((el) => el.getBoundingClientRect().top <= triggerLine + 1);
-
-    if (passedAnchors.length > 0) {
-      // Pick the anchor that crossed the trigger line most recently (highest top <= triggerLine)
-      const active = passedAnchors.reduce((best, el) =>
-        el.getBoundingClientRect().top > best.getBoundingClientRect().top ? el : best,
-      );
-      return active.id;
-    }
-
-    // 3. Before any anchor has reached the boundary, select the first anchor
-    const first = anchors.reduce((best, el) =>
-      el.getBoundingClientRect().top < best.getBoundingClientRect().top ? el : best,
+    const candidates = anchors.map((element) => ({
+      element,
+      rect: element.getBoundingClientRect(),
+    }));
+    const topmost = (best: (typeof candidates)[number], current: (typeof candidates)[number]) =>
+      current.rect.top < best.rect.top ? current : best;
+    const contained = candidates.filter(
+      ({ rect }) => rect.top >= topBoundary - 1 && rect.bottom <= bottomBoundary + 1,
     );
-    return first.id;
+    const passed = candidates.filter(({ rect }) => rect.top <= triggerLine + 1);
+    const seed =
+      contained.length > 0
+        ? contained.reduce(topmost)
+        : passed.length > 0
+          ? passed.reduce((best, current) => (current.rect.top > best.rect.top ? current : best))
+          : candidates.reduce(topmost);
+
+    // Only direct, horizontally separate peers can share the seed's row. Bound the entire
+    // group to one CSS pixel from its topmost edge rather than chaining pairwise tolerances.
+    const row = candidates.filter(
+      ({ element, rect }) =>
+        element === seed.element ||
+        (Math.abs(rect.top - seed.rect.top) <= 1 &&
+          (rect.right <= seed.rect.left || rect.left >= seed.rect.right) &&
+          !element.contains(seed.element) &&
+          !seed.element.contains(element)),
+    );
+    const rowTop = row.reduce(topmost).rect.top;
+    let firstVisible: HTMLElement | undefined;
+    for (const { element, rect } of row) {
+      if (
+        rect.top - rowTop <= 1 &&
+        Math.min(rect.bottom, bottomBoundary) > Math.max(rect.top, topBoundary) &&
+        (!firstVisible ||
+          element.compareDocumentPosition(firstVisible) & element.DOCUMENT_POSITION_FOLLOWING)
+      ) {
+        firstVisible = element;
+      }
+    }
+    return (firstVisible ?? seed.element).id;
   }
 }

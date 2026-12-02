@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, posix, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mdxToMarkdown } from './mdx-to-markdown.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const distDir = resolve(root, 'dist/ngx-magic-scroll');
@@ -26,9 +27,9 @@ canonicalToPkgPath.set('changelog', 'CHANGELOG.md');
 const conceptsDir = resolve(docsSrcDir, 'concepts');
 if (existsSync(conceptsDir)) {
   for (const file of readdirSync(conceptsDir)) {
-    if (file.endsWith('.md')) {
-      const name = file.replace(/\.md$/, '');
-      canonicalToPkgPath.set(`concepts/${name}`, `docs/concepts/${file}`);
+    if (/\.mdx?$/.test(file)) {
+      const name = file.replace(/\.mdx?$/, '');
+      canonicalToPkgPath.set(`concepts/${name}`, `docs/concepts/${name}.md`);
     }
   }
 }
@@ -74,9 +75,13 @@ if (existsSync(resolve(docsSrcDir, 'getting-started.md'))) {
 
 if (existsSync(conceptsDir)) {
   for (const file of readdirSync(conceptsDir)) {
-    if (file.endsWith('.md')) {
-      const name = file.replace(/\.md$/, '');
-      filesToBundle.push([resolve(conceptsDir, file), `docs/concepts/${file}`, `concepts/${name}`]);
+    if (/\.mdx?$/.test(file)) {
+      const name = file.replace(/\.mdx?$/, '');
+      filesToBundle.push([
+        resolve(conceptsDir, file),
+        `docs/concepts/${name}.md`,
+        `concepts/${name}`,
+      ]);
     }
   }
 }
@@ -185,7 +190,8 @@ for (const [srcPath, pkgPath, routePath] of filesToBundle) {
   const destPath = resolve(distDir, pkgPath);
   mkdirSync(dirname(destPath), { recursive: true });
   const original = readFileSync(srcPath, 'utf8');
-  const rewritten = rewriteMarkdownLinks(original, pkgPath, routePath);
+  const markdown = srcPath.endsWith('.mdx') ? mdxToMarkdown(original) : original;
+  const rewritten = rewriteMarkdownLinks(markdown, pkgPath, routePath);
   writeFileSync(destPath, rewritten, 'utf8');
   console.log(`  ✓ Bundled ${pkgPath}`);
 }

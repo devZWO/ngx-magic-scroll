@@ -11,6 +11,15 @@ export const routes: Routes = [
   { path: 'navigation/detail/:id', component: DetailExample },
   { path: 'drawer', component: DrawerExample },
   { path: 'destinations', component: DestinationsExample },
+  {
+    path: 'responsive-grid/document',
+    data: { continuous: true },
+    loadComponent: () => import('./responsive-grid-example').then((m) => m.ResponsiveGridExample),
+  },
+  {
+    path: 'responsive-grid',
+    loadComponent: () => import('./responsive-grid-example').then((m) => m.ResponsiveGridExample),
+  },
   { path: 'drawer/detail/:id', component: DetailExample },
   {
     path: 'slow-lazy',

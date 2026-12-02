@@ -10,7 +10,12 @@ export const GET: APIRoute = () => {
 
 - [Agent Guide](/ngx-magic-scroll/ai/usage.md): Concise integration rules, recipes decision guide, and upgrade instructions.
 - [Getting Started](/ngx-magic-scroll/getting-started.md): Installation, quick start, and basic setup.
-- [Changelog](/ngx-magic-scroll/CHANGELOG.md): Release notes, breaking changes, and deprecation notices.
+- [Changelog](/ngx-magic-scroll/CHANGELOG.md): Release notes, including what to verify when upgrading from 1.2.0 to 1.3.0; no code changes are required for that upgrade.
+
+## Sorting and Responsive Grids (v1.3.0+)
+
+- [Responsive Grid recipe](/ngx-magic-scroll/recipes/responsive-grid.md): In a continuous document, use \`restoreOnDataChange: false\` and \`preserveOnLayoutChange: false\` on the sortable region and preserve the fragment on the query update. Keep \`scrollSource\` for deep links and Back/Forward.
+- [Responsive Reading Position](/ngx-magic-scroll/concepts/responsive-reading-position.md): Keep the same card across breakpoints. For an independent list that should return to the top, call \`resetToStartAfter(update)\` from the user action, not on query changes or history replay. Only the list's scroll container resets; focus stays put.
 
 ## Migration Guides
 

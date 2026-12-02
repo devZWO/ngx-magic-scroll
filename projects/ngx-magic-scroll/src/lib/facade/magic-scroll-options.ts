@@ -39,9 +39,16 @@ export interface MagicScrollOptions {
   };
   debounceTime?: number;
   ignoreWhenInView?: ScrollOptions['ignoreWhenInView'];
-  /** Keep the current anchor visible after later data updates. Defaults to true. */
+  /**
+   * Keep the current anchor visible after later data updates. Defaults to true.
+   * Disable together with `preserveOnLayoutChange` for passive query-driven sorting.
+   * This does not disable data readiness or explicit fragment and history restoration.
+   */
   restoreOnDataChange?: boolean;
-  /** Preserve the current anchor on window resize and measured header-height changes. */
+  /**
+   * Keep the current anchor ID and its achievable displacement on window, scroll viewport or
+   * measured header resize, even if a responsive grid places it in another column. Defaults to true.
+   */
   preserveOnResize?: boolean;
   /**
    * Preserve anchor-relative reading position when region content reflows

@@ -29,6 +29,8 @@ A destination of a deliberate navigation takes precedence over this geometry whi
 2. **Tall Section Reading Retention (Reading Line Fallback)**: For sections that are taller than the viewport (or long multi-paragraph articles), the section remains active while scrolling through its body (`top <= triggerLine + 1`) until a subsequent section crosses the trigger line or becomes fully visible.
 3. **Top of Page Fallback**: When scrolled above all anchors, the first anchor is selected.
 
+In a [responsive grid](../responsive-reading-position/), these priorities select the relevant row. The first visibly overlapping card in that row in DOM order wins.
+
 ```mermaid
 flowchart TD
     ScrollEvent[User scrolls in viewport/container] --> Debounce[Wait for debounceTime ms<br/><i>default: 500ms</i>]
@@ -86,14 +88,16 @@ See [Data readiness and restoration](../data-readiness-and-restoration/) for the
 
 ## Subsequent router fragment navigation
 
-When external router navigation changes the URL fragment subsequently (e.g. via `[routerLink]`, programmatic `router.navigate()`, or browser history Back/Forward navigation), `MagicScrollDirective` automatically restores the scroll position to the target anchor using `behavior.restoration`.
+For query-backed sorting, let the application choose between no correction and an explicit `resetToStartAfter()` call on the owning region. Call the reset only from the sort action, never from replayed query state; see [responsive reading-position restoration](../responsive-reading-position/#sorting-and-history-are-different-actions).
+
+After a successful external fragment navigation, `MagicScrollDirective` restores the target using `behavior.restoration`. Back/Forward also restores a target when the fragment is unchanged, for example when returning to a different sort order. Imperative query-only changes on the same route do not restore the fragment; see the [responsive grid recipe](../../recipes/responsive-grid/) for passive sorting.
 
 To prevent feedback loops between user-driven router navigations and the automatic scroll-spy, the library uses internal origin discrimination:
 
 ```mermaid
 graph TD
     RouterLink[RouterLink / History / router.navigate] -->|External Navigation| Router[Angular Router]
-    Router -->|Route Fragment Signal| Directive[MagicScrollDirective]
+    Router -->|NavigationEnd and trigger| Directive[MagicScrollDirective]
     ScrollEvent[Scroll Event] -->|Debounced Scroll Spy| linkedRoute[linkedRouteFragment]
     linkedRoute -->|Internal Navigation with Origin Tag| Router
     Directive -->|Filter out Internal Origin| DestinationQueue[Pending Destination Handler]
@@ -159,13 +163,13 @@ sequenceDiagram
     else Navigation ends on the same path without a new fragment
         Router-->>Writer: NavigationEnd (query may differ)
         Writer->>Router: Publish latest fragment with replaceUrl
-    else Different path, new fragment or destroyed region
+    else Different path, explicit history target, new fragment or destroyed region
         Router-->>Writer: NavigationEnd or region destruction
         Writer->>Writer: Discard deferred fragment
     end
 ```
 
-On `NavigationCancel`, `NavigationError` or `NavigationSkipped`, the last deferred value is published once if it still differs from the URL fragment. After `NavigationEnd`, it is published only when the path (compared without query parameters and fragment) is unchanged; a route change discards it. A fragment explicitly set by the user navigation wins, and a destroyed region never publishes later. The queued write still uses `replaceUrl`, and `scrollTo()` performs its scroll immediately while only its URL update is deferred. Deferred local writes are not treated as external fragment changes by phase-3 restoration.
+On `NavigationCancel`, `NavigationError` or `NavigationSkipped`, the last deferred value is published once if it still differs from the URL fragment. After `NavigationEnd`, it is published only when the path (compared without query parameters and fragment) is unchanged; a route change discards it. An explicit fragment or history target wins, and a destroyed region never publishes later. The queued write still uses `replaceUrl`, and `scrollTo()` performs its scroll immediately while only its URL update is deferred. Deferred local writes are not treated as external fragment navigations.
 
 If a test Router mock omits `currentNavigation()` or `events`, the library keeps its previous immediate-write behavior and emits one `console.warn` per `linkedRouteFragment` instance to make the missing in-flight protection visible.
 

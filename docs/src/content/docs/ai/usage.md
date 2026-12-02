@@ -51,30 +51,31 @@ export class AgentDocSampleComponent {}
 
 Select the appropriate recipe and configuration based on application requirements:
 
-| Requirement / Scenario            | Recommended Recipe                                                                                    | Key Configuration / API                                                                                   |
-| :-------------------------------- | :---------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------- |
-| **Static Navigation & Spy**       | [Anchor Navigation](../recipes/scroll-to-anchor.md)                                                   | `[magicScroll]`, `#scroll="magicScroll"`, `scroll.activeAnchor()`, `scroll.scrollTo(id, { focus: true })` |
-| **Async Data (Angular Resource)** | [rxResource Integration](../recipes/rx-resource.md)                                                   | `[scrollSource]="resource"`, `[scrollAnchor]="item.id"`                                                   |
-| **Async Data (Signal State)**     | [NgRx Signal Store](../recipes/ngrx-signal-store.md) / [TanStack Query](../recipes/tanstack-query.md) | `[scrollSource]="store.items"` or `[scrollSource]="query.data"`                                           |
-| **Appended / Paginated Lists**    | [Paginated Lists](../recipes/paginated-lists.md)                                                      | `[scrollSource]="items()"`, automatic top-anchor retention during append                                  |
-| **Cross-Route Return**            | [Return to List](../recipes/return-to-list.md)                                                        | Browser history popstate auto-restoration                                                                 |
-| **Sticky Header / Layout Offset** | [Sticky Master-Detail](../recipes/sticky-master-detail.md)                                            | `[headerOffset]="measuredHeight()"` or `[topOffset]="64"`                                                 |
-| **Drawer / Nested Container**     | [Material Drawer](../recipes/material-drawer.md)                                                      | `[magicScroll]` directly on the scrolling overflow container                                              |
-| **Dynamic Reflow / Accordion**    | [Position Preservation](../concepts/position-preservation.md)                                         | `provideMagicScroll({ preserveOnLayoutChange: true })`                                                    |
+| Requirement / Scenario                 | Recommended Recipe                                                                                      | Key Configuration / API                                                                                    |
+| :------------------------------------- | :------------------------------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------- |
+| **Static Navigation & Spy**            | [Anchor Navigation](../../recipes/scroll-to-anchor/)                                                    | `[magicScroll]`, `#scroll="magicScroll"`, `scroll.activeAnchor()`, `scroll.scrollTo(id, { focus: true })`  |
+| **Async Data (Angular Resource)**      | [rxResource Integration](../../recipes/rx-resource/)                                                    | `[scrollSource]="resource"`, `[scrollAnchor]="item.id"`                                                    |
+| **Async Data (Signal State)**          | [NgRx Signal Store](../../recipes/ngrx-signal-store/) / [TanStack Query](../../recipes/tanstack-query/) | `[scrollSource]="store.items"` or `[scrollSource]="query.data"`                                            |
+| **Appended / Paginated Lists**         | [Paginated Lists](../../recipes/paginated-lists/)                                                       | `[scrollSource]="items()"`, automatic top-anchor retention during append                                   |
+| **Cross-Route Return**                 | [Return to List](../../recipes/return-to-list/)                                                         | Browser history popstate auto-restoration                                                                  |
+| **Sticky Header / Layout Offset**      | [Sticky Master-Detail](../../recipes/sticky-master-detail/)                                             | `[scrollOptions]="{ headerSelector: '.sticky-header' }"` or `headerOffset` for a fixed offset              |
+| **Drawer / Nested Container**          | [Material Drawer](../../recipes/material-drawer/)                                                       | `[magicScroll]` directly on the scrolling overflow container                                               |
+| **Dynamic Reflow / Accordion**         | [Position Preservation](../../concepts/position-preservation/)                                          | `provideMagicScroll({ preserveOnLayoutChange: true })`                                                     |
+| **Continuous Document / Passive Sort** | [Responsive Grid](../../recipes/responsive-grid/)                                                       | Region options: `restoreOnDataChange: false`, `preserveOnLayoutChange: false`; do not call a scroll method |
+| **Independent List / Sort Reset**      | [Responsive Grid](../../recipes/responsive-grid/)                                                       | Since `1.3.0`: `scroll.resetToStartAfter(update)` only from the user action that requests the reset        |
 
 ## Core Integration Rules & Common Pitfalls
 
 ### 1. `scrollSource` Reactivity
 
-- **Rule**: Pass live reactive signals or resource references to `[scrollSource]`, never evaluated static values in non-reactive contexts.
-- **Pitfall**: Passing `[scrollSource]="resource.value()"` creates a static snapshot if not evaluated inside a reactive signal context; pass `[scrollSource]="resource"` directly when using `ResourceRef` or `rxResource`.
-- **Readiness**: `undefined` indicates loading. Position restoration and fragment navigation wait until data resolves to a defined value (array, object, or `null`).
+- **Rule**: Pass a signal or resource reference to `[scrollSource]` so the library can react to updates. For `ResourceRef` or `rxResource`, pass `[scrollSource]="resource"` to let the library observe readiness as well as the value.
+- **Readiness**: `undefined` and `null` are unready; an empty array is ready. For asynchronous sorting, keep the source unready until the requested order is available.
 
 ### 2. Anchor Scoping & ID Uniqueness
 
 - **Containment**: Every anchor element belongs strictly to its closest parent `[magicScroll]` region. A parent scroll instance cannot scroll to anchors inside a nested scroll region.
 - **Stability**: Anchor `id` attributes must be globally unique across the document and remain stable between renders.
-- **Selective Anchors**: Use `[anchorPrefixes]="['section-']"` or `explicitOnly: true` with `[scrollAnchor]` to avoid treating arbitrary DOM IDs as scroll anchors.
+- **Selective Anchors**: Use `[scrollOptions]="{ anchorSelection: 'explicit' }"` with `[scrollAnchor]` to select only marked elements. To filter implicit IDs by prefix instead, set `anchorPrefixes` in `scrollOptions`.
 
 ### 3. Accessible Focus Transfer
 
@@ -87,11 +88,21 @@ Select the appropriate recipe and configuration based on application requirement
 - Enable `preserveOnLayoutChange: true` to prevent content jumps when accordions toggle, images load, or forms expand above the user's viewport.
 - The library tracks section-relative displacement to preserve the exact reading position without layout thrashing.
 
+### 5. Sorting, Resetting, and Restoring Destinations (`1.3.0+`)
+
+For either sorting flow, set `restoreOnDataChange: false` and `preserveOnLayoutChange: false` on the sortable region so neither automatic correction competes with the sort. For a Router-driven sort, update the query on the same route with `queryParamsHandling: 'merge'` and `preserveFragment: true`.
+
+- **Continuous document — no scroll correction:** Just update the sort; do not call a scroll method. Keep `preserveOnResize: true` (the default) to retain the same card when columns change. After the sort, the spy remeasures and replaces the fragment without adding a history entry. The browser can still adjust its own scroll position.
+- **Independent list — reset only when requested:** In the sort handler, call `scroll.resetToStartAfter(update)` on the directive for the list. Pass a callback that returns `true` when the update commits or `false` to skip the reset; Angular Router's `navigate()` can supply the `Promise<boolean>`. The reset runs after the source is ready and the view renders, sets only the owning scroll container to offset zero, and does not move focus. The returned promise waits for the update callback, not for the scroll. Use this method only with `1.3.0` or later; `scrollTo()` aligns an anchor, not the actual start of the container.
+- **Deep links and Back/Forward — restore the destination:** Keep `[scrollSource]` bound even when data correction is off. Back/Forward can restore a destination even if its fragment did not change. Do not call the reset from an effect that observes query changes or when replaying history.
+
+See the [content-update guide](../../concepts/responsive-reading-position/) for the behavior of each option and the [type-checked responsive grid recipe](../../recipes/responsive-grid/) for both integrations.
+
 ## Upgrade & Migration Workflow
 
 When updating `@devzwo/ngx-magic-scroll` in an existing project:
 
-1. **Verify Installed Version**: Inspect `package.json` for `@devzwo/ngx-magic-scroll`.
-2. **Review Changelog**: Check [Changelog](../../CHANGELOG.md) for breaking changes, new features, and deprecation notices.
-3. **Check Version Migration Guides**: Consult [Migration Guides](../migrations/v1.0-to-v1.1.md) for step-by-step code transformations and before/after snippets.
+1. **Verify Installed Version**: Check the resolved version of `@devzwo/ngx-magic-scroll` in the lockfile or installed package. Do not generate calls to APIs that version does not expose.
+2. **Review Changelog**: Check the [Changelog](../../CHANGELOG.md) for version-specific notes. Upgrading from `1.2.0` to `1.3.0` requires no code changes, but verify responsive anchor selection and test Back/Forward before removing any custom history workaround.
+3. **Check Older Migration Guides When Applicable**: For example, consult the [v1.0 to v1.1 guide](../../migrations/v1.0-to-v1.1.md) only when the upgrade crosses that version boundary.
 4. **Run Project Validation**: Verify template compilation and unit tests with `ng build` / `pnpm test`.

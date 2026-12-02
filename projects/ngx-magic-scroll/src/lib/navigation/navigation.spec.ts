@@ -377,6 +377,63 @@ it('prioritizes fully contained sections over partially visible preceding sectio
   expect(provider.getNearestAnchor()).toBe('sec-2');
 });
 
+it.each([0, 0.75])('chooses the first overlapping card at a %s px row offset', (offset) => {
+  TestBed.configureTestingModule({ providers: [NearestAnchorProvider] });
+  const provider = TestBed.inject(NearestAnchorProvider);
+  const first = element('card-first', 0);
+  const second = element('card-second', 0);
+  const next = element('card-next', 0);
+  let shift = 0;
+  const measure = vi
+    .spyOn(first, 'getBoundingClientRect')
+    .mockImplementation(() => rect(30 + offset - shift, 830 - shift));
+  second.getBoundingClientRect = () => ({ ...rect(30 - shift, 80 - shift), left: 120, right: 220 });
+  next.getBoundingClientRect = () => rect(850 - shift, 950 - shift);
+
+  expect(provider.getNearestAnchor()).toBe('card-first');
+  expect(measure).toHaveBeenCalledTimes(1);
+  shift = 200; // The first row has passed the reading line; its tall card still overlaps.
+  expect(provider.getNearestAnchor()).toBe('card-next'); // A later fully contained row wins.
+  shift = 100;
+  next.getBoundingClientRect = () => rect(1000 - shift, 1100 - shift);
+  expect(provider.getNearestAnchor()).toBe('card-first');
+  shift = 0;
+  expect(provider.getNearestAnchor()).toBe('card-first');
+});
+
+it('does not chain row tolerance or treat overlapping and nested anchors as row siblings', () => {
+  TestBed.configureTestingModule({ providers: [NearestAnchorProvider] });
+  const provider = TestBed.inject(NearestAnchorProvider);
+  const outside = element('outside', 0);
+  const host = element('grid', 0);
+  const far = element('card-far', 0);
+  const overlapping = element('card-overlapping', 20.5);
+  const parent = element('card-parent', 20.6, 900);
+  const nested = element('card-nested', 0);
+  const seed = element('card-seed', 20);
+  far.getBoundingClientRect = () => ({ ...rect(21.5), left: 400, right: 500 });
+  nested.getBoundingClientRect = () => ({ ...rect(20.7), left: 260, right: 360 });
+  parent.append(seed);
+  host.append(far, overlapping, nested, parent);
+  expect(provider.getNearestAnchor()).toBe(outside.id);
+  expect(provider.getNearestAnchor({ hostElement: host })).toBe(nested.id);
+  parent.insertBefore(nested, seed);
+  expect(provider.getNearestAnchor({ hostElement: host, anchors: [seed, nested] })).toBe(nested.id);
+  nested.append(seed);
+  expect(provider.getNearestAnchor({ hostElement: host, anchors: [nested, seed] })).toBe(seed.id);
+});
+
+it('does not extend the row past one pixel when the fully contained seed is in the middle', () => {
+  TestBed.configureTestingModule({ providers: [NearestAnchorProvider] });
+  const provider = TestBed.inject(NearestAnchorProvider);
+  const lower = element('lower', 21.5, 900);
+  const upper = element('upper', 0);
+  const seed = element('seed', 0);
+  upper.getBoundingClientRect = () => ({ ...rect(20, 900), left: 240, right: 340 });
+  seed.getBoundingClientRect = () => ({ ...rect(20.75), left: 120, right: 220 });
+  expect(provider.getNearestAnchor({ anchors: [lower, upper, seed] })).toBe(upper.id);
+});
+
 it('selects the topmost fully contained section when multiple sections are completely visible', () => {
   TestBed.configureTestingModule({ providers: [NearestAnchorProvider] });
   const provider = TestBed.inject(NearestAnchorProvider);
@@ -935,6 +992,21 @@ describe('route fragment', () => {
     router.events.next(new NavigationEnd(1, '/a#user-fragment', '/a#user-fragment'));
     await Promise.resolve();
 
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+  });
+
+  it('drops the deferred spy value when history restores the same fragment', async () => {
+    const { fragment, router } = setupWriter();
+    const url = '/a?old=2#original';
+    router.currentNavigation.set(createNavigation(url, {}, 'popstate'));
+    fragment.set('stale-spy');
+    TestBed.tick();
+    router.events.next(new NavigationEnd(1, url, url));
+    router.currentNavigation.set(null);
+    await Promise.resolve();
+    TestBed.tick();
+
+    expect(fragment()).toBe('original');
     expect(router.navigateByUrl).not.toHaveBeenCalled();
   });
 

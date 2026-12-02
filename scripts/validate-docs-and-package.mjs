@@ -51,10 +51,12 @@ const expectedPackageFiles = [
   'docs/concepts/anchors.md',
   'docs/concepts/data-readiness-and-restoration.md',
   'docs/concepts/position-preservation.md',
+  'docs/concepts/responsive-reading-position.md',
   'docs/concepts/url-state-and-navigation.md',
   'docs/recipes/material-drawer.md',
   'docs/recipes/ngrx-signal-store.md',
   'docs/recipes/paginated-lists.md',
+  'docs/recipes/responsive-grid.md',
   'docs/recipes/return-to-list.md',
   'docs/recipes/rx-resource.md',
   'docs/recipes/scroll-to-anchor.md',
@@ -87,6 +89,51 @@ for (const relPath of disallowedPackageFiles) {
 console.log(
   `  ✓ Package file bundle verified (${expectedPackageFiles.length} files present, maintainer docs excluded).`,
 );
+
+const responsiveConcept = 'concepts/responsive-reading-position';
+const siteConcept = readFileSync(resolve(docsDistDir, responsiveConcept, 'index.html'), 'utf8');
+assert.match(siteConcept, /Independent scroll region/);
+assert.match(siteConcept, /Continuous document/);
+for (const exportPath of [
+  resolve(docsDistDir, `${responsiveConcept}.md`),
+  resolve(distPkgDir, `docs/${responsiveConcept}.md`),
+]) {
+  const markdown = readFileSync(exportPath, 'utf8');
+  assert.match(markdown, /reset the list without moving the surrounding document/i);
+  assert.match(markdown, /reorder the items without initiating a scroll correction/i);
+  assert.doesNotMatch(markdown, /ContentUpdateScenarios/);
+}
+
+// The same Agent Guide is served from a directory route and as a Markdown file.
+const docsBase = new URL('https://devzwo.github.io/ngx-magic-scroll/');
+const agentHtml = readFileSync(resolve(docsDistDir, 'ai/usage/index.html'), 'utf8');
+const agentBody = agentHtml.split('class="sl-markdown-content">')[1]?.split('<footer')[0];
+assert.ok(agentBody, 'Agent Guide HTML content is missing');
+const agentMarkdown = readFileSync(resolve(docsDistDir, 'ai/usage.md'), 'utf8');
+for (const [route, links] of [
+  ['ai/usage/', agentBody.matchAll(/href="([^"]+)"/g)],
+  ['ai/usage.md', agentMarkdown.matchAll(/\[[^\]]+\]\(([^)]+)\)/g)],
+]) {
+  let checked = 0;
+  for (const [, href] of links) {
+    if (href.startsWith('#')) continue;
+    const target = new URL(href, new URL(route, docsBase));
+    if (target.origin !== docsBase.origin) continue;
+    assert.ok(
+      target.pathname.startsWith(docsBase.pathname),
+      `Link escapes docs in ${route}: ${href}`,
+    );
+    const targetPath = target.pathname.slice(docsBase.pathname.length);
+    const file = targetPath.endsWith('/') ? `${targetPath}index.html` : targetPath;
+    assert.ok(
+      existsSync(resolve(docsDistDir, file)),
+      `Broken Agent Guide link in ${route}: ${href}`,
+    );
+    checked++;
+  }
+  assert.ok(checked > 0, `No local Agent Guide links found in ${route}`);
+  console.log(`  ✓ Agent Guide links in ${route} verified (${checked} links).`);
+}
 
 // 4. Verify local relative markdown links in dist/ngx-magic-scroll
 function scanFiles(dir, filter) {

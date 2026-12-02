@@ -204,3 +204,4 @@ The library does not fetch missing pages, persist filters or virtualize the list
 - [Angular rxResource](../rx-resource/) and [TanStack Query](../tanstack-query/) explain the source contracts and error presentation.
 - [NgRx Signal Store](../ngrx-signal-store/) adapts a store that already owns pagination.
 - [Angular Material Drawer](../material-drawer/) adds the container layout used by the demo.
+- [Responsive card grid](../responsive-grid/) covers query-driven reordering instead of pagination.
