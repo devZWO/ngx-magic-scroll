@@ -1,5 +1,11 @@
 # Changelog
 
+## Release v1.4.0 (2026-12-04)
+
+### Features
+
+- Expose `MagicScrollDirective.restorationStatus` as a read-only signal ([#24](https://github.com/devZWO/ngx-magic-scroll/issues/24)). Applications can distinguish pending, completed, and user-cancelled restoration and use the target and revision to identify stale asynchronous loading results.
+
 ## Release v1.3.0 (2026-12-02)
 
 ### Features

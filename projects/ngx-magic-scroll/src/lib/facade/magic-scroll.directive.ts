@@ -40,6 +40,29 @@ export type MagicScrollToOptions = Pick<
   'behavior' | 'topOffset' | 'ignoreWhenInView' | 'focus'
 >;
 
+/** Read-only lifecycle state for the directive's current fragment restoration. */
+export type MagicScrollRestorationStatus =
+  | {
+      readonly state: 'idle';
+      readonly revision: number;
+    }
+  | {
+      readonly state: 'pending';
+      readonly revision: number;
+      readonly destination: string;
+    }
+  | {
+      readonly state: 'restored';
+      readonly revision: number;
+      readonly destination: string;
+    }
+  | {
+      readonly state: 'cancelled';
+      readonly revision: number;
+      readonly destination: string;
+      readonly reason: 'user-interaction';
+    };
+
 /**
  * Standard keyboard navigation keys that manipulate viewport scroll position.
  * Used by {@link MagicScrollDirective} to detect manual user scroll intent and cancel
@@ -170,6 +193,24 @@ export class MagicScrollDirective {
   /** Initial route URL fragment snapshot captured upon directive instantiation. */
   private readonly route = inject(ActivatedRoute);
   private readonly initialAnchor = this.route.snapshot.fragment;
+
+  private restorationRevision = 0;
+
+  private readonly restorationStatusState = signal<MagicScrollRestorationStatus>(
+    this.initialAnchor
+      ? {
+          state: 'pending',
+          revision: this.restorationRevision,
+          destination: this.initialAnchor,
+        }
+      : {
+          state: 'idle',
+          revision: this.restorationRevision,
+        },
+  );
+
+  /** Current fragment restoration lifecycle, including the identity of a user-cancelled destination. */
+  readonly restorationStatus = this.restorationStatusState.asReadonly();
 
   /** Dynamically measured header height via ResizeObserver. */
   private readonly measuredHeaderHeight = signal(0);
@@ -631,8 +672,45 @@ export class MagicScrollDirective {
     this.savedDisplacement = 0;
     this.userInterrupted = false;
     this.pendingDestination = target;
+    this.beginRestoration(target);
     this.liveAnchor.set(target);
     this.cancelDestinationRetry();
+  }
+
+  private beginRestoration(destination: string | null): void {
+    this.restorationRevision++;
+    this.restorationStatusState.set(
+      destination
+        ? { state: 'pending', revision: this.restorationRevision, destination }
+        : { state: 'idle', revision: this.restorationRevision },
+    );
+  }
+
+  private completeRestoration(destination: string, revision: number): void {
+    const status = this.restorationStatusState();
+    if (
+      status.state !== 'pending' ||
+      status.destination !== destination ||
+      status.revision !== revision
+    ) {
+      return;
+    }
+    this.restorationStatusState.set({
+      state: 'restored',
+      revision: status.revision,
+      destination,
+    });
+  }
+
+  private cancelRestorationForUserIntent(): void {
+    const status = this.restorationStatusState();
+    if (status.state !== 'pending' || status.destination !== this.pendingDestination) return;
+    this.restorationStatusState.set({
+      state: 'cancelled',
+      revision: status.revision,
+      destination: status.destination,
+      reason: 'user-interaction',
+    });
   }
 
   private setLocalFragment(value: string): void {
@@ -706,6 +784,8 @@ export class MagicScrollDirective {
     if (executed) {
       this.pendingReset.set(null);
       this.passiveReorder.set(false);
+      this.beginRestoration(clean);
+      this.completeRestoration(clean, this.restorationRevision);
       this.liveAnchor.set(clean);
       this.holdDestination(clean);
       this.savedDisplacement = 0;
@@ -738,6 +818,7 @@ export class MagicScrollDirective {
   private tryExecutePendingDestination(behavior: ScrollBehavior): boolean {
     if (!this.pendingDestination) return false;
     const clean = this.pendingDestination.replace(/^#/, '');
+    const restorationRevision = this.restorationStatusState().revision;
     const targetEl = this.anchors().find((el) => el.id === clean);
     const willScroll = targetEl ? this.willScroll(targetEl, { behavior }) : false;
     const isSmooth = willScroll && this.hasSmoothScrollBehavior(behavior);
@@ -747,6 +828,7 @@ export class MagicScrollDirective {
     if (this.execute(this.pendingDestination, { behavior, displacement: 0 })) {
       this.pendingReset.set(null);
       this.discardPendingPublication();
+      this.completeRestoration(clean, restorationRevision);
       this.holdDestination(clean);
       this.savedDisplacement = 0;
       this.pendingDestination = null;
@@ -1188,6 +1270,7 @@ export class MagicScrollDirective {
   private readonly onUserIntent = () => {
     this.pendingReset.set(null);
     this.userInterrupted = true;
+    this.cancelRestorationForUserIntent();
     this.pendingDestination = null;
     this.stickyDestination = null;
     this.cancelDestinationRetry();

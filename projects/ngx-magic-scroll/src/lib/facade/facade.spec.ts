@@ -284,6 +284,142 @@ function setup(fragment: string | null = 'item-1', initialId?: number) {
   return { fixture, host, container, region, render, scroll, routeFragment, router };
 }
 
+it('exposes generation-scoped restoration state and records a user-cancelled destination', () => {
+  const { host, container, render, routeFragment } = setup('item-2');
+
+  expect(host.scroll().restorationStatus()).toEqual({
+    state: 'pending',
+    revision: 0,
+    destination: 'item-2',
+  });
+
+  host.source.set([1]);
+  render();
+  expect(host.scroll().restorationStatus()).toEqual({
+    state: 'restored',
+    revision: 0,
+    destination: 'item-2',
+  });
+
+  host.source.set(undefined);
+  routeFragment.next('item-1');
+  render();
+  expect(host.scroll().restorationStatus()).toEqual({
+    state: 'pending',
+    revision: 1,
+    destination: 'item-1',
+  });
+
+  container.dispatchEvent(new Event('wheel'));
+  expect(host.scroll().restorationStatus()).toEqual({
+    state: 'cancelled',
+    revision: 1,
+    destination: 'item-1',
+    reason: 'user-interaction',
+  });
+
+  routeFragment.next('item-2');
+  render();
+  expect(host.scroll().restorationStatus()).toEqual({
+    state: 'pending',
+    revision: 2,
+    destination: 'item-2',
+  });
+});
+
+it('starts idle when the initial route has no fragment', () => {
+  const { host } = setup(null);
+
+  expect(host.scroll().restorationStatus()).toEqual({
+    state: 'idle',
+    revision: 0,
+  });
+});
+
+it('returns to idle when a completed navigation removes the route fragment', () => {
+  const { host, render, router } = setup('item-1', 1);
+  const url = '/test?query=2';
+  router.setNavigation({}, 'imperative', 2);
+  router.events.next(new NavigationEnd(2, url, url));
+  render();
+
+  expect(host.scroll().restorationStatus()).toEqual({
+    state: 'idle',
+    revision: 1,
+  });
+});
+
+it('publishes an explicit successful scroll as a restored new destination', () => {
+  const { host, render } = setup('item-1');
+  host.source.set([1]);
+  render();
+
+  expect(host.scroll().scrollTo('item-2')).toBe(true);
+  expect(host.scroll().restorationStatus()).toEqual({
+    state: 'restored',
+    revision: 1,
+    destination: 'item-2',
+  });
+});
+
+it('does not complete a stale same-fragment restore after Back navigation starts', () => {
+  const { host, render, scroll, router } = setup('item-2', 1);
+  const url = '/test?query=2#item-2';
+  scroll.scroll.mockImplementationOnce(() => {
+    router.setNavigation({}, 'popstate', 2);
+    router.events.next(new NavigationEnd(2, url, url));
+    return true;
+  });
+
+  host.source.set([1]);
+  render();
+
+  expect(host.scroll().restorationStatus()).toEqual({
+    state: 'pending',
+    revision: 1,
+    destination: 'item-2',
+  });
+});
+
+it('does not complete a stale restore after a different destination supersedes it', () => {
+  const { host, render, scroll, routeFragment, router } = setup('item-2', 1);
+  const url = '/test?query=2#item-1';
+  scroll.scroll.mockImplementationOnce(() => {
+    router.setNavigation({}, 'popstate', 2);
+    router.events.next(new NavigationEnd(2, url, url));
+    routeFragment.next('item-1');
+    return true;
+  });
+
+  host.source.set([1]);
+  render();
+
+  expect(host.scroll().restorationStatus()).toEqual({
+    state: 'pending',
+    revision: 1,
+    destination: 'item-1',
+  });
+});
+
+it('does not complete a stale restore after the active destination is removed', () => {
+  const { host, render, scroll, routeFragment, router } = setup('item-2', 1);
+  const url = '/test?query=2';
+  scroll.scroll.mockImplementationOnce(() => {
+    router.setNavigation({}, 'popstate', 2);
+    router.events.next(new NavigationEnd(2, url, url));
+    routeFragment.next(null);
+    return true;
+  });
+
+  host.source.set([1]);
+  render();
+
+  expect(host.scroll().restorationStatus()).toEqual({
+    state: 'idle',
+    revision: 1,
+  });
+});
+
 it('resets only the owning container after commit and readiness, then resumes the spy and resize', async () => {
   vi.useFakeTimers();
   const { host, container, region, render, scroll, router } = setup();

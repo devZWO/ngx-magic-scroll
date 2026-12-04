@@ -109,12 +109,19 @@ readonly source = { data: this.items, isLoading: this.loading };
 
 Reactive getters must read signals. TanStack query results can satisfy this contract without a package dependency. Supabase responses can be stored in data/loading signals and exposed with the same contract. Fetching, errors, pagination and caching stay with the application; a bare Supabase client or Promise is not a loading-state adapter.
 
+## Restoration status
+
+`#scroll="magicScroll"` exposes `scroll.restorationStatus()` as a read-only signal. Its discriminated status is `idle` when there is no route destination, `pending` while that destination awaits a rendered anchor, `restored` when scrolling to it succeeds, or `cancelled` when user scroll intent cancels the pending restore. The `cancelled` state carries the interrupted destination and its revision.
+
+Each new or superseding route destination receives a new revision. Consumers coordinating asynchronous fallback work should retain both the destination and revision and ignore a completion when either no longer matches. Wheel and touch events in the active scroll context cancel a pending restore. Recognized scroll-navigation keys also cancel it unless the event targets an editable control. An explicit successful `scrollTo()` publishes a new restored destination.
+
 ## Public API and migration
 
 The package exports `MagicScrollDirective`, `ScrollAnchorDirective` and `provideMagicScroll`,
-plus the consumer-facing types `MagicScrollOptions`, `MagicScrollToOptions`, `ScrollSource`,
-`ScrollResource` and `ScrollDataSource`. Low-level services, automatic directives, configuration
-internals and reactive helpers are implementation details and cannot be imported from the package.
+plus the consumer-facing types `MagicScrollOptions`, `MagicScrollToOptions`,
+`MagicScrollRestorationStatus`, `ScrollSource`, `ScrollResource` and `ScrollDataSource`. Low-level
+services, automatic directives, configuration internals and reactive helpers are implementation
+details and cannot be imported from the package.
 
 Replace the former combination of scroll-spy, first-data, data-change and resize directives with
 `magicScroll`. Pass the resource instead of a resource adapter, move options to
