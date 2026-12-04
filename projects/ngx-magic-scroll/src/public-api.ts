@@ -1,6 +1,7 @@
 /** Public API of @devzwo/ngx-magic-scroll (pre-release). */
 export {
   MagicScrollDirective,
+  type MagicScrollRestorationStatus,
   type MagicScrollToOptions,
 } from './lib/facade/magic-scroll.directive';
 export {
