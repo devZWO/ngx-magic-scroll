@@ -797,10 +797,14 @@ export class MagicScrollDirective {
     this.cancelScheduledFocus();
     this.refreshTarget();
     this.cancelLayoutPreservation();
+    const wasSmoothNavigating = this.isSmoothNavigating;
+    this.revealScrollPosition = { target: this.target()!, scrollTop: result.scrollTop };
+    if (!result.moved && wasSmoothNavigating) {
+      result.scrollable.scrollTo({ top: result.scrollTop, behavior: 'instant' });
+    }
+    this.cancelSmoothNavigation();
+    this.pendingLayoutPreservation = false;
     if (result.moved) {
-      this.cancelSmoothNavigation();
-      this.pendingLayoutPreservation = false;
-      this.revealScrollPosition = { target: this.target()!, scrollTop: result.scrollTop };
       const anchor = this.resolveActiveAnchor();
       if (anchor) {
         this.liveAnchor.set(anchor);
@@ -1061,12 +1065,18 @@ export class MagicScrollDirective {
     const anchorEl = this.anchors().find((el) => el.id === anchorId);
     if (!anchorEl?.isConnected) return undefined;
     const scrollable = this.scrollable();
-    const containerRect = scrollable?.getBoundingClientRect();
-    const topBoundary = (containerRect?.top ?? 0) + this.offset();
-    const viewportBottom =
-      containerRect?.bottom ??
-      this.document.defaultView?.innerHeight ??
-      this.document.documentElement.clientHeight;
+    const isDocument =
+      !scrollable ||
+      scrollable === this.document.documentElement ||
+      scrollable === this.document.body;
+    const viewportTop = isDocument
+      ? 0
+      : scrollable.getBoundingClientRect().top + scrollable.clientTop;
+    const viewportHeight = isDocument
+      ? this.document.documentElement.clientHeight
+      : scrollable.clientHeight;
+    const topBoundary = viewportTop + this.offset();
+    const viewportBottom = viewportTop + viewportHeight;
     const bottomBoundary = Math.max(
       topBoundary,
       viewportBottom - Math.max(0, this.options().bottomOffset),
@@ -1099,7 +1109,9 @@ export class MagicScrollDirective {
       this.document.documentElement;
     const isDocument =
       scrollable === this.document.documentElement || scrollable === this.document.body;
-    const containerTop = isDocument ? 0 : scrollable.getBoundingClientRect().top;
+    const containerTop = isDocument
+      ? 0
+      : scrollable.getBoundingClientRect().top + scrollable.clientTop;
     const viewportHeight = isDocument
       ? this.document.documentElement.clientHeight
       : scrollable.clientHeight;
@@ -1201,7 +1213,9 @@ export class MagicScrollDirective {
       !scrollable ||
       scrollable === this.document.documentElement ||
       scrollable === this.document.body;
-    const containerTop = isDocument ? 0 : scrollable.getBoundingClientRect().top;
+    const containerTop = isDocument
+      ? 0
+      : scrollable.getBoundingClientRect().top + scrollable.clientTop;
     const topBoundary = containerTop + this.offset();
     this.savedDisplacement = anchorEl.getBoundingClientRect().top - topBoundary;
   }

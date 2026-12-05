@@ -291,6 +291,7 @@ function setup(fragment: string | null = 'item-1', initialId?: number) {
   const container = fixture.nativeElement.querySelector('.container') as HTMLElement;
   const region = fixture.nativeElement.querySelector('[magicScroll]') as HTMLElement;
   container.getBoundingClientRect = () => rect(100, 500);
+  Object.defineProperty(container, 'clientHeight', { configurable: true, value: 500 });
   region.querySelector<HTMLElement>('#item-1')!.getBoundingClientRect = () => rect(110);
   region.querySelector<HTMLElement>('#item-2')!.getBoundingClientRect = () => rect(200);
   const render = () => {
@@ -974,6 +975,96 @@ it('cancels a pending layout correction for a valid reveal even when no movement
   });
   expect(host.scroll().reveal(item1)).toBe(false);
   expect(cancelAnimationFrame).toHaveBeenCalledWith(42);
+});
+
+it('ends smooth navigation and suppresses late scroll events after a valid no-op reveal', () => {
+  vi.useFakeTimers();
+  const { host, container, region, render, scroll, router } = setup('item-1');
+  host.options.set({ anchorPrefixes: ['item-'], preserveOnLayoutChange: true, debounceTime: 50 });
+  host.source.set([1]);
+  render();
+
+  const directive = host.scroll();
+  const item1 = region.querySelector<HTMLElement>('#item-1')!;
+  const hostObserver = Observer.instances.find((observer) =>
+    observer.observe.mock.calls.some(([element]) => element === region),
+  )!;
+  const focusSentinel = document.createElement('button');
+  document.body.append(focusSentinel);
+  focusSentinel.focus();
+  directive.scrollTo('item-2', { behavior: 'smooth', focus: true });
+  hostObserver.callback([
+    {
+      target: item1,
+      contentRect: { width: 100, height: 120 },
+    } as unknown as ResizeObserverEntry,
+  ]);
+
+  container.scrollTop = 42;
+  container.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(25);
+  const scrollTo = vi.fn();
+  container.scrollTo = scrollTo;
+  scroll.revealElement.mockReturnValueOnce({ scrollable: container, scrollTop: 42, moved: false });
+  expect(directive.reveal(item1)).toBe(false);
+  expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 42, behavior: 'instant' });
+  expect(document.activeElement).toBe(focusSentinel);
+
+  const navigateCount = router.navigateByUrl.mock.calls.length;
+  const requestAnimationFrame = vi.spyOn(window, 'requestAnimationFrame');
+  container.dispatchEvent(new Event('scrollend'));
+  vi.advanceTimersByTime(3000);
+  container.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(100);
+  TestBed.tick();
+
+  expect(requestAnimationFrame).not.toHaveBeenCalled();
+  expect(router.navigateByUrl).toHaveBeenCalledTimes(navigateCount);
+  expect(document.activeElement).toBe(focusSentinel);
+});
+
+it('focuses an already aligned target immediately in a bordered scroll container', () => {
+  const { host, container, region, render } = setup();
+  host.source.set([1]);
+  render();
+  Object.defineProperty(container, 'clientTop', { configurable: true, value: 10 });
+
+  const directive = host.scroll();
+  const item1 = region.querySelector<HTMLElement>('#item-1')!;
+  item1.getBoundingClientRect = () => rect(110 + directive.offset());
+  const focusSentinel = document.createElement('button');
+  document.body.append(focusSentinel);
+  focusSentinel.focus();
+
+  expect(directive.scrollTo('item-1', { behavior: 'smooth', focus: true })).toBe(true);
+  expect(document.activeElement).toBe(item1);
+});
+
+it('preserves a bordered container displacement from its inner scrollport edge', () => {
+  vi.useFakeTimers();
+  const { host, container, region, render, scroll } = setup('item-1');
+  host.options.set({ anchorPrefixes: ['item-'], preserveOnResize: true });
+  host.source.set([1]);
+  render();
+  Object.defineProperty(container, 'clientTop', { configurable: true, value: 10 });
+  container.getBoundingClientRect = () => rect(100, 500);
+  const item1 = region.querySelector<HTMLElement>('#item-1')!;
+  item1.getBoundingClientRect = () => rect(150);
+  scroll.revealElement.mockReturnValueOnce({
+    scrollable: container,
+    scrollTop: container.scrollTop,
+    moved: true,
+  });
+  expect(host.scroll().reveal(item1)).toBe(true);
+  scroll.scroll.mockClear();
+
+  window.dispatchEvent(new Event('resize'));
+  vi.advanceTimersToNextFrame();
+
+  expect(scroll.scroll).toHaveBeenCalledWith(
+    'item-1',
+    expect.objectContaining({ displacement: 40 }),
+  );
 });
 
 it('returns false during SSR without calling the scroll service', () => {

@@ -43,16 +43,11 @@ test('preserves a non-leading card and its reading displacement through 3 → 2 
   await offset(page, 8, 0);
   await active(page, 8);
 
-  // Establish a non-zero reading displacement where card 8 is the only card in its row.
+  // Establish a non-zero reading displacement with a gesture that interrupts any pending resize correction.
   await page.setViewportSize({ width: 500, height: 760 });
   await offset(page, 8, 0);
-  await viewport(page).evaluate(
-    (el) =>
-      new Promise<void>((resolve) => {
-        el.addEventListener('scroll', () => resolve(), { once: true });
-        el.scrollBy({ top: -25, behavior: 'instant' });
-      }),
-  );
+  await viewport(page).hover();
+  await page.mouse.wheel(0, -25);
   await offset(page, 8, 25);
   await page.setViewportSize({ width: 1024, height: 760 });
   await offset(page, 8, 25);

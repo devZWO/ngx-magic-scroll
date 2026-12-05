@@ -101,15 +101,17 @@ export class ScrollService {
     const rect = el.getBoundingClientRect();
     const isDocument =
       scrollable === this.document.documentElement || scrollable === this.document.body;
-    const containerTop = isDocument
+    const viewportTop = isDocument
       ? 0
       : scrollable.getBoundingClientRect().top + scrollable.clientTop;
+    const alignmentTop = viewportTop + topOffset;
     const viewportHeight = isDocument
       ? this.document.documentElement.clientHeight
       : scrollable.clientHeight;
-    const viewportBottom = containerTop + viewportHeight;
-    const isTopInView = rect.top >= containerTop + topOffset - 1 && rect.top < viewportBottom;
-    const isBottomInView = rect.bottom <= viewportBottom && rect.bottom > containerTop;
+    const viewportBottom = viewportTop + viewportHeight;
+    const isTopInView =
+      rect.top >= Math.max(alignmentTop, viewportTop) - 1 && rect.top < viewportBottom;
+    const isBottomInView = rect.bottom <= viewportBottom && rect.bottom > viewportTop;
 
     if (
       (ignoreWhenInView == 'top' && isTopInView) ||
@@ -120,7 +122,7 @@ export class ScrollService {
     }
 
     const displacement = options?.displacement ?? 0;
-    const currentDisplacement = rect.top - containerTop - topOffset;
+    const currentDisplacement = rect.top - alignmentTop;
     const delta = currentDisplacement - displacement;
 
     // Viewport-relative boundary clamping ensures scrolling stays within valid container limits.
@@ -170,14 +172,14 @@ export class ScrollService {
       this.document.documentElement;
     const isDocument =
       scrollable === this.document.documentElement || scrollable === this.document.body;
-    const containerTop = isDocument
+    const viewportTop = isDocument
       ? 0
       : scrollable.getBoundingClientRect().top + scrollable.clientTop;
     const viewportHeight = isDocument
       ? this.document.documentElement.clientHeight
       : scrollable.clientHeight;
-    const viewportBottom = containerTop + viewportHeight;
-    const topBoundary = containerTop + (options?.topOffset ?? this.TOP_OFFSET);
+    const viewportBottom = viewportTop + viewportHeight;
+    const topBoundary = viewportTop + (options?.topOffset ?? this.TOP_OFFSET);
     const bottomBoundary = Math.max(
       topBoundary,
       viewportBottom - Math.max(0, options?.bottomOffset ?? 0),

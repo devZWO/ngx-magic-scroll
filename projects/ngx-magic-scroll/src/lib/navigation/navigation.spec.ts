@@ -365,6 +365,24 @@ describe('ScrollService', () => {
     expect(scrollTo).not.toHaveBeenCalled();
   });
 
+  it('keeps navigation and saved displacement relative to the inner scrollport', () => {
+    const service = TestBed.inject(ScrollService);
+    const container = element('bordered-scroll-container', 100, 600);
+    Object.defineProperties(container, {
+      clientTop: { configurable: true, value: 10 },
+      clientHeight: { configurable: true, value: 480 },
+      scrollHeight: { configurable: true, value: 2000 },
+      scrollTop: { configurable: true, writable: true, value: 200 },
+    });
+    container.scrollTo = vi.fn();
+    element('shifted-target', 165, 225);
+
+    expect(
+      service.scroll('shifted-target', { scrollable: container, topOffset: 20, displacement: 5 }),
+    ).toBe(true);
+    expect(container.scrollTo).toHaveBeenCalledWith({ top: 230, behavior: 'instant' });
+  });
+
   it('uses the inner scrollport edges when deciding whether a target is visible', () => {
     const service = TestBed.inject(ScrollService);
     const container = element('bordered-scroll-container', 100, 600);
@@ -374,11 +392,10 @@ describe('ScrollService', () => {
       scrollHeight: { configurable: true, value: 2000 },
       scrollTop: { configurable: true, writable: true, value: 200 },
     });
-    const scrollTo = vi.fn(() => {
-      container.scrollTop = 195;
-    });
+    const scrollTo = vi.fn();
     container.scrollTo = scrollTo;
     element('target-behind-border', 105, 135);
+    element('target-inside-viewport', 112, 142);
 
     expect(
       service.scroll('target-behind-border', {
@@ -387,7 +404,15 @@ describe('ScrollService', () => {
         ignoreWhenInView: 'top',
       }),
     ).toBe(true);
-    expect(scrollTo).toHaveBeenCalledWith({ top: 195, behavior: 'instant' });
+    expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 195, behavior: 'instant' });
+    expect(
+      service.scroll('target-inside-viewport', {
+        scrollable: container,
+        topOffset: 0,
+        ignoreWhenInView: 'top',
+      }),
+    ).toBe(false);
+    expect(scrollTo).toHaveBeenCalledTimes(1);
   });
 
   it('uses the inner scrollport bottom when revealing a target near its lower edge', () => {
