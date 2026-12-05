@@ -365,6 +365,54 @@ describe('ScrollService', () => {
     expect(scrollTo).not.toHaveBeenCalled();
   });
 
+  it('uses the inner scrollport edges when deciding whether a target is visible', () => {
+    const service = TestBed.inject(ScrollService);
+    const container = element('bordered-scroll-container', 100, 600);
+    Object.defineProperties(container, {
+      clientTop: { configurable: true, value: 10 },
+      clientHeight: { configurable: true, value: 480 },
+      scrollHeight: { configurable: true, value: 2000 },
+      scrollTop: { configurable: true, writable: true, value: 200 },
+    });
+    const scrollTo = vi.fn(() => {
+      container.scrollTop = 195;
+    });
+    container.scrollTo = scrollTo;
+    element('target-behind-border', 105, 135);
+
+    expect(
+      service.scroll('target-behind-border', {
+        scrollable: container,
+        topOffset: 0,
+        ignoreWhenInView: 'top',
+      }),
+    ).toBe(true);
+    expect(scrollTo).toHaveBeenCalledWith({ top: 195, behavior: 'instant' });
+  });
+
+  it('uses the inner scrollport bottom when revealing a target near its lower edge', () => {
+    const service = TestBed.inject(ScrollService);
+    const container = element('bordered-reveal-container', 100, 600);
+    Object.defineProperties(container, {
+      clientTop: { configurable: true, value: 10 },
+      clientHeight: { configurable: true, value: 480 },
+      scrollHeight: { configurable: true, value: 2000 },
+      scrollTop: { configurable: true, writable: true, value: 200 },
+    });
+    const scrollTo = vi.fn(() => {
+      container.scrollTop = 630;
+    });
+    container.scrollTo = scrollTo;
+    const target = renderedElement('target-behind-bottom-border', 560, 595);
+
+    expect(service.revealElement(target, { scrollable: container })).toEqual({
+      scrollable: container,
+      scrollTop: 630,
+      moved: true,
+    });
+    expect(scrollTo).toHaveBeenCalledWith({ top: 630, behavior: 'instant' });
+  });
+
   it('aligns oversized targets when they do not fill the usable area and reports clamped no-ops', () => {
     const service = TestBed.inject(ScrollService);
     const container = element('reveal-container', 100, 600);
@@ -1184,6 +1232,25 @@ describe('route fragment', () => {
     expect(router.navigateByUrl).toHaveBeenCalledExactlyOnceWith(
       'tree',
       expect.objectContaining({ info: { __ngx_magic_scroll_origin: 'scroll-spy' } }),
+    );
+  });
+
+  it('preserves a newer intentional write that repeats the deferred spy value', async () => {
+    const { fragment, router } = setupWriter();
+    router.currentNavigation.set(createNavigation(router.url));
+
+    fragment.setScrollSpy('deferred-spy');
+    TestBed.tick();
+    fragment.setIntentional('deferred-spy');
+    fragment.discardPendingScrollSpyPublication();
+    router.currentNavigation.set(null);
+    router.events.next(new NavigationCancel(1, router.url, 'navigation cancelled'));
+    await Promise.resolve();
+
+    expect(fragment()).toBe('deferred-spy');
+    expect(router.createUrlTree).toHaveBeenCalledExactlyOnceWith(
+      [],
+      expect.objectContaining({ fragment: 'deferred-spy' }),
     );
   });
 

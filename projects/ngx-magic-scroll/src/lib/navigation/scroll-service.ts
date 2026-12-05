@@ -101,14 +101,15 @@ export class ScrollService {
     const rect = el.getBoundingClientRect();
     const isDocument =
       scrollable === this.document.documentElement || scrollable === this.document.body;
-    const containerTop = isDocument ? 0 : scrollable.getBoundingClientRect().top;
+    const containerTop = isDocument
+      ? 0
+      : scrollable.getBoundingClientRect().top + scrollable.clientTop;
     const viewportHeight = isDocument
       ? this.document.documentElement.clientHeight
       : scrollable.clientHeight;
-    const isTopInView =
-      rect.top >= containerTop + topOffset - 1 && rect.top < containerTop + viewportHeight;
-    const isBottomInView =
-      rect.bottom <= containerTop + viewportHeight && rect.bottom > containerTop;
+    const viewportBottom = containerTop + viewportHeight;
+    const isTopInView = rect.top >= containerTop + topOffset - 1 && rect.top < viewportBottom;
+    const isBottomInView = rect.bottom <= viewportBottom && rect.bottom > containerTop;
 
     if (
       (ignoreWhenInView == 'top' && isTopInView) ||
@@ -169,11 +170,13 @@ export class ScrollService {
       this.document.documentElement;
     const isDocument =
       scrollable === this.document.documentElement || scrollable === this.document.body;
-    const containerTop = isDocument ? 0 : scrollable.getBoundingClientRect().top;
+    const containerTop = isDocument
+      ? 0
+      : scrollable.getBoundingClientRect().top + scrollable.clientTop;
     const viewportHeight = isDocument
       ? this.document.documentElement.clientHeight
       : scrollable.clientHeight;
-    const viewportBottom = isDocument ? viewportHeight : scrollable.getBoundingClientRect().bottom;
+    const viewportBottom = containerTop + viewportHeight;
     const topBoundary = containerTop + (options?.topOffset ?? this.TOP_OFFSET);
     const bottomBoundary = Math.max(
       topBoundary,

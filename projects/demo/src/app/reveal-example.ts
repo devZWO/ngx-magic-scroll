@@ -8,7 +8,7 @@ import {
   provideMagicScroll,
   type MagicScrollRestorationStatus,
 } from '@devzwo/ngx-magic-scroll';
-import { revealReturnAttempt } from './reveal-attempt.store';
+import { revealReturnAttempt, type RevealReturnAttempt } from './reveal-attempt.store';
 
 const RETURN_ENTRY_MARKER = '__ngxMagicScrollRevealEntry';
 let returnEntrySequence = 0;
@@ -28,6 +28,33 @@ export interface RevealCorrectionMeasurement {
   readonly regionMoved: boolean;
   readonly documentMoved: boolean;
   readonly revealStarted: boolean;
+}
+
+export function captureFirstReturnRestorationRevision(
+  attempt: RevealReturnAttempt,
+  revision: number,
+): RevealReturnAttempt | null {
+  if (revision <= attempt.revision) return attempt;
+  if (attempt.restorationRevision === undefined) {
+    return { ...attempt, restorationRevision: revision };
+  }
+  return attempt.restorationRevision === revision ? attempt : null;
+}
+
+export function isElementInViewport(
+  target: HTMLElement,
+  view: Pick<Window, 'innerWidth' | 'innerHeight'> | null,
+): boolean {
+  if (!view || target.getClientRects().length === 0) return false;
+  const bounds = target.getBoundingClientRect();
+  return (
+    bounds.width > 0 &&
+    bounds.height > 0 &&
+    bounds.bottom > 0 &&
+    bounds.right > 0 &&
+    bounds.top < view.innerHeight &&
+    bounds.left < view.innerWidth
+  );
 }
 
 export function parseRevealJourney(value: string | null): RevealJourney {
@@ -512,8 +539,14 @@ export class RevealExample {
       }
 
       if (status.state === 'pending' && status.destination === attempt.destination) {
-        if (status.revision > attempt.revision && status.revision !== attempt.restorationRevision) {
-          this.returnAttempt.set({ ...attempt, restorationRevision: status.revision });
+        const matchingAttempt = captureFirstReturnRestorationRevision(attempt, status.revision);
+        if (!matchingAttempt) {
+          this.returnAttempt.set(null);
+          this.result.set(
+            'The Skills list changed while the Inspector was open, so focus was left where it was.',
+          );
+        } else if (matchingAttempt !== attempt) {
+          this.returnAttempt.set(matchingAttempt);
         }
         return;
       }
@@ -597,7 +630,13 @@ export class RevealExample {
       return;
     }
 
-    if (!directive.reveal('project-highlights')) {
+    const highlights = this.document.getElementById('project-highlights');
+    if (!highlights) {
+      this.result.set('Project Highlights could not be brought into view.');
+      return;
+    }
+    directive.reveal(highlights);
+    if (!isElementInViewport(highlights, this.document.defaultView)) {
       this.result.set('Project Highlights could not be brought into view.');
       return;
     }

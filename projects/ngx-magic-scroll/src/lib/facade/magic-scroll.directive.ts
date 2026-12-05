@@ -796,8 +796,8 @@ export class MagicScrollDirective {
     this.discardPendingPublication();
     this.cancelScheduledFocus();
     this.refreshTarget();
+    this.cancelLayoutPreservation();
     if (result.moved) {
-      this.cancelLayoutPreservation();
       this.cancelSmoothNavigation();
       this.pendingLayoutPreservation = false;
       this.revealScrollPosition = { target: this.target()!, scrollTop: result.scrollTop };

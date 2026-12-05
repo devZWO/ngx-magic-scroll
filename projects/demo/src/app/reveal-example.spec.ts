@@ -2,6 +2,8 @@ import type { MagicScrollRestorationStatus } from '@devzwo/ngx-magic-scroll';
 import {
   parseRevealJourney,
   describeRevealReturnResult,
+  captureFirstReturnRestorationRevision,
+  isElementInViewport,
   reconcileMissingProjectAttempt,
   type MissingProjectAttempt,
   type RevealCorrectionMeasurement,
@@ -77,6 +79,51 @@ describe('RevealExample route and missing-project attempt state', () => {
 
     expect(reconcileMissingProjectAttempt('overview', pendingStatus(3), currentAttempt)).toBeNull();
     expect(reconcileMissingProjectAttempt('return', pendingStatus(3), currentAttempt)).toBeNull();
+  });
+
+  it('captures only the first matching return restoration revision', () => {
+    const attempt = {
+      destination: 'skills',
+      revision: 3,
+      historyEntryToken: 'skills-3',
+    };
+    const captured = captureFirstReturnRestorationRevision(attempt, 4);
+
+    expect(captured).toEqual({ ...attempt, restorationRevision: 4 });
+    expect(
+      captureFirstReturnRestorationRevision({ ...attempt, restorationRevision: 4 }, 4),
+    ).toEqual({ ...attempt, restorationRevision: 4 });
+    expect(
+      captureFirstReturnRestorationRevision({ ...attempt, restorationRevision: 4 }, 5),
+    ).toBeNull();
+    expect(captureFirstReturnRestorationRevision(attempt, 3)).toBe(attempt);
+  });
+
+  it('counts any visible intersection as in-view, including oversized sections', () => {
+    const target = document.createElement('section');
+    target.getClientRects = () => ({ length: 1 }) as DOMRectList;
+    const view = { innerWidth: 800, innerHeight: 600 };
+    target.getBoundingClientRect = () =>
+      ({ top: 100, bottom: 900, left: 0, right: 800, width: 800, height: 800 }) as DOMRect;
+
+    expect(isElementInViewport(target, view)).toBe(true);
+
+    const outOfViewBounds = [
+      { top: 100, bottom: 900, left: 0, right: 800, width: 0, height: 800 },
+      { top: 100, bottom: 900, left: 0, right: 800, width: 800, height: 0 },
+      { top: -900, bottom: 0, left: 0, right: 800, width: 800, height: 900 },
+      { top: 100, bottom: 900, left: -800, right: 0, width: 800, height: 800 },
+      { top: 600, bottom: 900, left: 0, right: 800, width: 800, height: 300 },
+      { top: 100, bottom: 900, left: 800, right: 900, width: 100, height: 800 },
+    ];
+    for (const bounds of outOfViewBounds) {
+      target.getBoundingClientRect = () => bounds as DOMRect;
+      expect(isElementInViewport(target, view)).toBe(false);
+    }
+
+    expect(isElementInViewport(target, null)).toBe(false);
+    target.getClientRects = () => ({ length: 0 }) as DOMRectList;
+    expect(isElementInViewport(target, view)).toBe(false);
   });
 
   it('only reports an unchanged list when the focused button was already visible', () => {

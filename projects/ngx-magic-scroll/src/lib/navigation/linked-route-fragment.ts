@@ -101,6 +101,7 @@ export function linkedRouteFragment(): LinkedRouteFragment {
   function writeFragment(value: FragmentValue, origin: FragmentWriteOrigin): void {
     const write = { value, origin };
     pendingWrite = write;
+    if (deferredWrite?.value === value) deferredWrite = write;
     actualFragment.set(value);
     if (value === fragment()) {
       pendingWrite = undefined;

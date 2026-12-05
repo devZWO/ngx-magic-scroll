@@ -95,6 +95,24 @@ test('missing project fallback retains its pending URL, query, history entry, an
   expect(accessibility.violations).toEqual([]);
 });
 
+test('missing project fallback succeeds when Project Highlights are already visible', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 2000 });
+  await page.goto(missingUrl);
+  await expect(page.getByLabel('Restoration state')).toHaveText('pending');
+  const highlights = page.locator('#project-highlights');
+  await expect(highlights).toBeInViewport({ ratio: 1 });
+
+  await page.getByRole('button', { name: 'Finish project lookup' }).click();
+
+  await expect(page.getByLabel('Project data state')).toHaveText('fallback shown once');
+  await expect(page.getByLabel('Reveal result')).toHaveText(
+    'Project 99 was not found. Project Highlights are shown while the original address remains unchanged.',
+  );
+  await expect(page).toHaveURL(/keep=yes#projekt-99$/);
+});
+
 test('a real wheel immediately after fallback can publish the next scroll normally', async ({
   page,
 }) => {

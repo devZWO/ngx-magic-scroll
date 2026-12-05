@@ -939,6 +939,43 @@ it('reveals region-owned anchors and ID-less descendants without changing naviga
   expect(document.activeElement).toBe(focusSentinel);
 });
 
+it('cancels a pending layout correction for a valid reveal even when no movement is needed', () => {
+  const { host, container, region, render, scroll } = setup('item-1');
+  host.options.set({ anchorPrefixes: ['item-'], preserveOnLayoutChange: true });
+  host.source.set([1]);
+  render();
+
+  const item1 = region.querySelector<HTMLElement>('#item-1')!;
+  const hostObserver = Observer.instances.find((observer) =>
+    observer.observe.mock.calls.some(([element]) => element === region),
+  )!;
+  let rafCallback: FrameRequestCallback | null = null;
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+    rafCallback = callback;
+    return 42;
+  });
+  const cancelAnimationFrame = vi.spyOn(window, 'cancelAnimationFrame');
+
+  hostObserver.callback([
+    {
+      target: item1,
+      contentRect: { width: 100, height: 80 },
+    } as unknown as ResizeObserverEntry,
+  ]);
+  expect(rafCallback).not.toBeNull();
+
+  expect(host.scroll().reveal('missing')).toBe(false);
+  expect(cancelAnimationFrame).not.toHaveBeenCalled();
+
+  scroll.revealElement.mockReturnValueOnce({
+    scrollable: container,
+    scrollTop: container.scrollTop,
+    moved: false,
+  });
+  expect(host.scroll().reveal(item1)).toBe(false);
+  expect(cancelAnimationFrame).toHaveBeenCalledWith(42);
+});
+
 it('returns false during SSR without calling the scroll service', () => {
   const { host, scroll } = setup('item-1');
   const restorationStatus = host.scroll().restorationStatus();
