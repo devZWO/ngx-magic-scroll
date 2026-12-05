@@ -5,6 +5,7 @@
 ### Bug Fixes & Behavioral Changes
 
 - Prevent delayed scroll-spy updates after `MagicScrollDirective.reveal()` from replacing the current URL fragment and history entry. Subsequent user scrolling and navigation continue to update the fragment normally.
+- Update the URL fragment after a thumb drag or a track click clearly outside the thumb on a classic scrollbar while `reveal()` is still settling. Holding the thumb without moving it does not trigger a fragment update.
 
 ## Release v1.5.0 (2026-12-05)
 

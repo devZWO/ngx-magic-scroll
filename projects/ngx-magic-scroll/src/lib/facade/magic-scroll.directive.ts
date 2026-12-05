@@ -80,6 +80,19 @@ const SCROLL_KEYS = new Set([
   'Space',
 ]);
 
+const OVERLAY_SCROLLBAR_EDGE_SIZE = 16;
+
+function isAtOverlayScrollbarEdge(
+  position: number,
+  start: number,
+  end: number,
+  direction: string,
+): boolean {
+  const edgeStart = direction === 'rtl' ? start : end - OVERLAY_SCROLLBAR_EDGE_SIZE;
+  const edgeEnd = direction === 'rtl' ? start + OVERLAY_SCROLLBAR_EDGE_SIZE : end;
+  return position >= edgeStart && position < edgeEnd;
+}
+
 /**
  * Determines whether an element is naturally focusable by default or possesses an explicit tabindex.
  */
@@ -1378,21 +1391,29 @@ export class MagicScrollDirective {
     if (!view) return;
 
     let trackY: number;
-    let gutterWidth: number;
+    let trackInset: number;
+    let scrollbarWidth: number;
     if (target === this.document) {
       const root = this.document.documentElement;
+      const overlayScrollbar = root.clientWidth === view.innerWidth;
+      const gutterWidth = view.innerWidth - root.clientWidth;
+      const direction = view.getComputedStyle(root).direction;
+      const overlayEdge =
+        overlayScrollbar && isAtOverlayScrollbarEdge(event.clientX, 0, view.innerWidth, direction);
       if (
         event.target !== root ||
         root.scrollHeight <= root.clientHeight ||
-        event.clientX < root.clientWidth ||
-        event.clientX >= view.innerWidth ||
+        (overlayScrollbar
+          ? !overlayEdge
+          : event.clientX < root.clientWidth || event.clientX >= view.innerWidth) ||
         event.clientY < 0 ||
         event.clientY >= root.clientHeight
       ) {
         return;
       }
       trackY = event.clientY;
-      gutterWidth = view.innerWidth - root.clientWidth;
+      trackInset = gutterWidth;
+      scrollbarWidth = overlayScrollbar ? OVERLAY_SCROLLBAR_EDGE_SIZE : gutterWidth;
     } else {
       if (!(target instanceof HTMLElement) || event.target !== target) return;
       if (target.scrollHeight <= target.clientHeight) return;
@@ -1405,16 +1426,29 @@ export class MagicScrollDirective {
       const right = target.offsetWidth - (Number.parseFloat(style.borderRightWidth) || 0);
       const leftGutter = x >= left && x < target.clientLeft;
       const rightGutter = x >= target.clientLeft + target.clientWidth && x < right;
-      if (!leftGutter && !rightGutter) return;
+      const overlayScrollbar =
+        !leftGutter &&
+        !rightGutter &&
+        isAtOverlayScrollbarEdge(
+          x,
+          target.clientLeft,
+          target.clientLeft + target.clientWidth,
+          style.direction,
+        );
+      if (!leftGutter && !rightGutter && !overlayScrollbar) return;
       if (
+        (leftGutter || rightGutter) &&
         style.getPropertyValue('scrollbar-gutter').includes('both-edges') &&
         leftGutter !== (style.direction === 'rtl')
       )
         return;
       trackY = y - target.clientTop;
-      gutterWidth = leftGutter
+      trackInset = leftGutter
         ? target.clientLeft - left
-        : right - target.clientLeft - target.clientWidth;
+        : rightGutter
+          ? right - target.clientLeft - target.clientWidth
+          : 0;
+      scrollbarWidth = overlayScrollbar ? OVERLAY_SCROLLBAR_EDGE_SIZE : trackInset;
     }
 
     this.scrollbarPress = { pointerId: event.pointerId, clientY: event.clientY };
@@ -1427,7 +1461,8 @@ export class MagicScrollDirective {
         reveal.scrollable,
         reveal.scrollTop,
         trackY,
-        gutterWidth,
+        trackInset,
+        scrollbarWidth,
       )
         ? 'track'
         : 'held';
@@ -1439,24 +1474,33 @@ export class MagicScrollDirective {
     scrollable: HTMLElement,
     scrollTop: number,
     trackY: number,
-    gutterWidth: number,
+    trackInset: number,
+    scrollbarWidth: number,
   ): boolean {
-    // Custom vertical sizing can make the actual thumb larger than a native estimate.
+    let customThumbHeight = 0;
     if (view.CSS?.supports('selector(::-webkit-scrollbar-thumb)')) {
       const { height, minHeight } = view.getComputedStyle(scrollable, '::-webkit-scrollbar-thumb');
-      if (height !== 'auto' || !['auto', '0px'].includes(minHeight)) return false;
+      const resolvePixels = (value: string): number | undefined => {
+        if (value === 'auto') return 0;
+        if (!/^(?:\d+(?:\.\d*)?|\.\d+)px$/.test(value)) return undefined;
+        return Number.parseFloat(value);
+      };
+      const resolvedHeight = resolvePixels(height);
+      const resolvedMinHeight = resolvePixels(minHeight);
+      if (resolvedHeight === undefined || resolvedMinHeight === undefined) return false;
+      customThumbHeight = Math.max(resolvedHeight, resolvedMinHeight);
     }
 
-    // Native scrollbar parts aren't DOM targets. Estimate the thumb from the scroll ratio,
-    // allowing for a minimum thumb size and inset track buttons on classic scrollbars.
+    // Native scrollbar parts aren't DOM targets. Combine the scroll ratio with resolved CSS sizing,
+    // using track insets only for classic scrollbars that reserve space for buttons.
     const { clientHeight, scrollHeight } = scrollable;
     const thumbHeight = Math.min(
       clientHeight,
-      Math.max((clientHeight * clientHeight) / scrollHeight, 2 * gutterWidth),
+      Math.max((clientHeight * clientHeight) / scrollHeight, 2 * scrollbarWidth, customThumbHeight),
     );
     const progress = Math.max(0, Math.min(1, scrollTop / (scrollHeight - clientHeight)));
     const thumbTop = (clientHeight - thumbHeight) * progress;
-    return trackY < thumbTop - gutterWidth || trackY > thumbTop + thumbHeight + gutterWidth;
+    return trackY < thumbTop - trackInset || trackY > thumbTop + thumbHeight + trackInset;
   }
 
   private readonly onScrollbarPointerEnd = (event: PointerEvent) => {

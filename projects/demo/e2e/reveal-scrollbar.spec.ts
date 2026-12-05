@@ -64,7 +64,7 @@ test('a stationary track click publishes its new anchor while reveal is settling
   await expect(page.getByLabel('Restoration state')).toHaveText('pending');
   await page.addStyleTag({
     content:
-      'html::-webkit-scrollbar { width: 20px } html::-webkit-scrollbar-thumb { background: #888 }',
+      'html::-webkit-scrollbar { width: 20px } html::-webkit-scrollbar-thumb { background: #888; min-height: 1px }',
   });
   const { x, width } = await page.evaluate(() => {
     // Keep reveal settling across the Playwright round trip, but deliver the track's own scrollend.
