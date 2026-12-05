@@ -42,7 +42,7 @@ With Angular Router provided, this is enough for static content: the directive d
 - [Machine-readable index (`llms.txt`)](/ngx-magic-scroll/llms.txt): structured index for AI coding assistants and LLMs.
 - [Live demo](./demo/): explore document scrolling, asynchronous restoration, Material Drawer and master–detail layouts.
 
-The library is currently **pre-release**, and its public API is still under review.
+The library follows semantic versioning; see the changelog for version-specific additions and behavior changes.
 
 ## Maintained by devZWO
 

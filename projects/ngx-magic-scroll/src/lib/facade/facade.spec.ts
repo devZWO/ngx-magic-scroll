@@ -21,7 +21,7 @@ import {
   resolveMagicScrollOptions,
 } from './magic-scroll-options';
 import { NO_SCROLL_SOURCE, readScrollSource, ScrollSource } from './scroll-source';
-import { ScrollService } from '../navigation/scroll-service';
+import { ScrollService, type ScrollOptions } from '../navigation/scroll-service';
 import { NearestAnchorProvider } from '../navigation/nearest-anchor.provider';
 import {
   MAGIC_SCROLL_ORIGIN_KEY,
@@ -52,6 +52,12 @@ function deferredCommit() {
   let resolve!: (value: boolean) => void;
   const promise = new Promise<boolean>((settle) => (resolve = settle));
   return { promise, resolve };
+}
+
+interface RevealElementResult {
+  readonly scrollable: HTMLElement;
+  readonly scrollTop: number;
+  readonly moved: boolean;
 }
 
 beforeEach(() => {
@@ -231,7 +237,16 @@ class Host {
 
 function setup(fragment: string | null = 'item-1', initialId?: number) {
   const routeFragment = new BehaviorSubject(fragment);
-  const scroll = { scroll: vi.fn(() => true) };
+  const scroll = {
+    scroll: vi.fn(() => true),
+    revealElement: vi.fn(
+      (_target: HTMLElement, options?: ScrollOptions): RevealElementResult | undefined => ({
+        scrollable: options?.scrollable ?? document.documentElement,
+        scrollTop: options?.scrollable?.scrollTop ?? document.documentElement.scrollTop,
+        moved: true,
+      }),
+    ),
+  };
   const serializer = new DefaultUrlSerializer();
   let currentNav: {
     id?: number;
@@ -264,6 +279,7 @@ function setup(fragment: string | null = 'item-1', initialId?: number) {
   TestBed.configureTestingModule({
     imports: [Host],
     providers: [
+      { provide: DOCUMENT, useValue: document },
       { provide: ScrollService, useValue: scroll },
       { provide: ActivatedRoute, useValue: { fragment: routeFragment, snapshot: { fragment } } },
       { provide: Router, useValue: router },
@@ -275,6 +291,7 @@ function setup(fragment: string | null = 'item-1', initialId?: number) {
   const container = fixture.nativeElement.querySelector('.container') as HTMLElement;
   const region = fixture.nativeElement.querySelector('[magicScroll]') as HTMLElement;
   container.getBoundingClientRect = () => rect(100, 500);
+  Object.defineProperty(container, 'clientHeight', { configurable: true, value: 500 });
   region.querySelector<HTMLElement>('#item-1')!.getBoundingClientRect = () => rect(110);
   region.querySelector<HTMLElement>('#item-2')!.getBoundingClientRect = () => rect(200);
   const render = () => {
@@ -853,6 +870,335 @@ it('combines global, local and per-call options and scopes IDs and explicit anch
   scroll.scroll.mockReturnValueOnce(false);
   expect(host.scroll().scrollTo('item-1')).toBe(false);
   expect(host.scroll().activeAnchor()).toBe('renamed');
+});
+
+it('reveals region-owned anchors and ID-less descendants without changing navigation state or focus', () => {
+  const { host, container, region, render, scroll, routeFragment, router } = setup('item-1');
+  host.source.set([]);
+  render();
+  const directive = host.scroll();
+  const restorationStatus = directive.restorationStatus();
+  const activeAnchor = directive.activeAnchor();
+  const routeFragmentValue = routeFragment.value;
+  const navigationCount = router.navigateByUrl.mock.calls.length;
+  const anchor = region.querySelector<HTMLElement>('#item-1')!;
+  const idlessButton = document.createElement('button');
+  region.append(idlessButton);
+  const focusSentinel = document.createElement('button');
+  document.body.append(focusSentinel);
+  focusSentinel.focus();
+  scroll.revealElement.mockClear();
+
+  expect(directive.reveal('#item-1')).toBe(true);
+  expect(scroll.revealElement).toHaveBeenLastCalledWith(
+    anchor,
+    expect.objectContaining({
+      scrollable: container,
+      topOffset: directive.offset(),
+      bottomOffset: 0,
+    }),
+  );
+  expect(directive.reveal(idlessButton)).toBe(true);
+  expect(scroll.revealElement).toHaveBeenLastCalledWith(
+    idlessButton,
+    expect.objectContaining({ scrollable: container }),
+  );
+  expect(document.activeElement).toBe(focusSentinel);
+
+  const nested = document.createElement('div');
+  nested.setAttribute('magicScroll', '');
+  const nestedTarget = document.createElement('button');
+  nested.append(nestedTarget);
+  region.append(nested);
+  const foreignTarget = document.createElement('button');
+  document.body.append(foreignTarget);
+  const detachedTarget = document.createElement('button');
+  const foreignDocumentTarget = document.implementation
+    .createHTMLDocument()
+    .createElement('button');
+
+  expect(directive.reveal('missing')).toBe(false);
+  expect(directive.reveal(region)).toBe(false);
+  expect(directive.reveal(nestedTarget)).toBe(false);
+  expect(directive.reveal(foreignTarget)).toBe(false);
+  expect(directive.reveal(detachedTarget)).toBe(false);
+  expect(directive.reveal(foreignDocumentTarget)).toBe(false);
+  expect(scroll.revealElement).toHaveBeenCalledTimes(2);
+
+  scroll.revealElement.mockReturnValueOnce({
+    scrollable: container,
+    scrollTop: container.scrollTop,
+    moved: false,
+  });
+  expect(directive.reveal(idlessButton)).toBe(false);
+  scroll.revealElement.mockReturnValueOnce(undefined);
+  expect(directive.reveal(idlessButton)).toBe(false);
+  expect(directive.restorationStatus()).toEqual(restorationStatus);
+  expect(directive.activeAnchor()).toBe(activeAnchor);
+  expect(routeFragment.value).toBe(routeFragmentValue);
+  expect(router.navigateByUrl).toHaveBeenCalledTimes(navigationCount);
+  expect(document.activeElement).toBe(focusSentinel);
+});
+
+it('cancels a pending layout correction for a valid reveal even when no movement is needed', () => {
+  const { host, container, region, render, scroll } = setup('item-1');
+  host.options.set({ anchorPrefixes: ['item-'], preserveOnLayoutChange: true });
+  host.source.set([1]);
+  render();
+
+  const item1 = region.querySelector<HTMLElement>('#item-1')!;
+  const hostObserver = Observer.instances.find((observer) =>
+    observer.observe.mock.calls.some(([element]) => element === region),
+  )!;
+  let rafCallback: FrameRequestCallback | null = null;
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+    rafCallback = callback;
+    return 42;
+  });
+  const cancelAnimationFrame = vi.spyOn(window, 'cancelAnimationFrame');
+
+  hostObserver.callback([
+    {
+      target: item1,
+      contentRect: { width: 100, height: 80 },
+    } as unknown as ResizeObserverEntry,
+  ]);
+  expect(rafCallback).not.toBeNull();
+
+  expect(host.scroll().reveal('missing')).toBe(false);
+  expect(cancelAnimationFrame).not.toHaveBeenCalled();
+
+  scroll.revealElement.mockReturnValueOnce({
+    scrollable: container,
+    scrollTop: container.scrollTop,
+    moved: false,
+  });
+  expect(host.scroll().reveal(item1)).toBe(false);
+  expect(cancelAnimationFrame).toHaveBeenCalledWith(42);
+});
+
+it('ends smooth navigation and suppresses late scroll events after a valid no-op reveal', () => {
+  vi.useFakeTimers();
+  const { host, container, region, render, scroll, router } = setup('item-1');
+  host.options.set({ anchorPrefixes: ['item-'], preserveOnLayoutChange: true, debounceTime: 50 });
+  host.source.set([1]);
+  render();
+
+  const directive = host.scroll();
+  const item1 = region.querySelector<HTMLElement>('#item-1')!;
+  const hostObserver = Observer.instances.find((observer) =>
+    observer.observe.mock.calls.some(([element]) => element === region),
+  )!;
+  const focusSentinel = document.createElement('button');
+  document.body.append(focusSentinel);
+  focusSentinel.focus();
+  directive.scrollTo('item-2', { behavior: 'smooth', focus: true });
+  hostObserver.callback([
+    {
+      target: item1,
+      contentRect: { width: 100, height: 120 },
+    } as unknown as ResizeObserverEntry,
+  ]);
+
+  container.scrollTop = 42;
+  container.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(25);
+  const scrollTo = vi.fn();
+  container.scrollTo = scrollTo;
+  scroll.revealElement.mockReturnValueOnce({ scrollable: container, scrollTop: 42, moved: false });
+  expect(directive.reveal(item1)).toBe(false);
+  expect(scrollTo).toHaveBeenCalledExactlyOnceWith({ top: 42, behavior: 'instant' });
+  expect(document.activeElement).toBe(focusSentinel);
+
+  const navigateCount = router.navigateByUrl.mock.calls.length;
+  const requestAnimationFrame = vi.spyOn(window, 'requestAnimationFrame');
+  container.dispatchEvent(new Event('scrollend'));
+  vi.advanceTimersByTime(3000);
+  container.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(100);
+  TestBed.tick();
+
+  expect(requestAnimationFrame).not.toHaveBeenCalled();
+  expect(router.navigateByUrl).toHaveBeenCalledTimes(navigateCount);
+  expect(document.activeElement).toBe(focusSentinel);
+});
+
+it('focuses an already aligned target immediately in a bordered scroll container', () => {
+  const { host, container, region, render } = setup();
+  host.source.set([1]);
+  render();
+  Object.defineProperty(container, 'clientTop', { configurable: true, value: 10 });
+
+  const directive = host.scroll();
+  const item1 = region.querySelector<HTMLElement>('#item-1')!;
+  item1.getBoundingClientRect = () => rect(110 + directive.offset());
+  const focusSentinel = document.createElement('button');
+  document.body.append(focusSentinel);
+  focusSentinel.focus();
+
+  expect(directive.scrollTo('item-1', { behavior: 'smooth', focus: true })).toBe(true);
+  expect(document.activeElement).toBe(item1);
+});
+
+it('preserves a bordered container displacement from its inner scrollport edge', () => {
+  vi.useFakeTimers();
+  const { host, container, region, render, scroll } = setup('item-1');
+  host.options.set({ anchorPrefixes: ['item-'], preserveOnResize: true });
+  host.source.set([1]);
+  render();
+  Object.defineProperty(container, 'clientTop', { configurable: true, value: 10 });
+  container.getBoundingClientRect = () => rect(100, 500);
+  const item1 = region.querySelector<HTMLElement>('#item-1')!;
+  item1.getBoundingClientRect = () => rect(150);
+  scroll.revealElement.mockReturnValueOnce({
+    scrollable: container,
+    scrollTop: container.scrollTop,
+    moved: true,
+  });
+  expect(host.scroll().reveal(item1)).toBe(true);
+  scroll.scroll.mockClear();
+
+  window.dispatchEvent(new Event('resize'));
+  vi.advanceTimersToNextFrame();
+
+  expect(scroll.scroll).toHaveBeenCalledWith(
+    'item-1',
+    expect.objectContaining({ displacement: 40 }),
+  );
+});
+
+it('returns false during SSR without calling the scroll service', () => {
+  const { host, scroll } = setup('item-1');
+  const restorationStatus = host.scroll().restorationStatus();
+  const original = Object.getOwnPropertyDescriptor(document, 'defaultView');
+  Object.defineProperty(document, 'defaultView', { configurable: true, value: null });
+
+  try {
+    expect(host.scroll().reveal('item-1')).toBe(false);
+    expect(host.scroll().restorationStatus()).toEqual(restorationStatus);
+    expect(scroll.revealElement).not.toHaveBeenCalled();
+  } finally {
+    if (original) Object.defineProperty(document, 'defaultView', original);
+    else Reflect.deleteProperty(document, 'defaultView');
+  }
+});
+
+it('uses lastSuccessfulNavigation when the Router has no getCurrentNavigation method', () => {
+  const { host, router, render } = setup('item-1');
+  Object.defineProperty(router, 'getCurrentNavigation', { configurable: true, value: undefined });
+  router.url = '/test?query=2#item-2';
+  router.setNavigation({}, 'imperative', 1);
+
+  router.events.next(new NavigationEnd(1, router.url, router.url));
+  render();
+
+  expect(host.scroll().restorationStatus()).toEqual({
+    state: 'pending',
+    revision: 1,
+    destination: 'item-2',
+  });
+});
+
+it('records a reveal position even when the region has no active anchors', () => {
+  vi.useFakeTimers();
+  const { host, container, region, render, scroll, router } = setup(null);
+  host.source.set([]);
+  render();
+  const target = document.createElement('button');
+  region.replaceChildren(target);
+  scroll.revealElement.mockReturnValueOnce({ scrollable: container, scrollTop: 12, moved: true });
+
+  expect(host.scroll().reveal(target)).toBe(true);
+  container.scrollTop = 12;
+  container.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(100);
+  TestBed.tick();
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+});
+
+it('discards an old spy timer and late correction events but publishes the next real scroll', () => {
+  vi.useFakeTimers();
+  const { host, container, render, router, routeFragment } = setup('original');
+  host.source.set([]);
+  host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+  render();
+  const restorationStatus = host.scroll().restorationStatus();
+
+  container.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(25);
+  expect(host.scroll().reveal('#item-1')).toBe(true);
+  container.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(100);
+  TestBed.tick();
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+  expect(routeFragment.value).toBe('original');
+  expect(host.scroll().restorationStatus()).toEqual(restorationStatus);
+
+  container.scrollTop = 0.5;
+  container.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(50);
+  TestBed.tick();
+  expect(router.navigateByUrl).toHaveBeenCalledOnce();
+  expect(router.createUrlTree).toHaveBeenCalledWith(
+    [],
+    expect.objectContaining({ fragment: 'item-1', queryParamsHandling: 'preserve' }),
+  );
+});
+
+it('keeps repeated correction events suppressed at the latest measured container position', () => {
+  vi.useFakeTimers();
+  const { host, container, region, render, scroll, router } = setup('original');
+  host.source.set([]);
+  host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+  render();
+  const target = region.querySelector<HTMLElement>('#item-1')!;
+
+  scroll.revealElement.mockReturnValueOnce({ scrollable: container, scrollTop: 10, moved: true });
+  expect(host.scroll().reveal(target)).toBe(true);
+  container.scrollTop = 10;
+  scroll.revealElement.mockReturnValueOnce({ scrollable: container, scrollTop: 20, moved: true });
+  expect(host.scroll().reveal(target)).toBe(true);
+  container.scrollTop = 20;
+
+  container.dispatchEvent(new Event('scroll'));
+  container.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(100);
+  TestBed.tick();
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+});
+
+it('clears reveal event ownership on container changes and destroy', () => {
+  vi.useFakeTimers();
+  const { host, container, render, scroll, router, fixture } = setup('original');
+  host.source.set([]);
+  host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+  render();
+
+  scroll.revealElement.mockReturnValueOnce({ scrollable: container, scrollTop: 10, moved: true });
+  expect(host.scroll().reveal('#item-1')).toBe(true);
+  container.scrollTop = 10;
+  host.overflow.set('visible');
+  render();
+  scroll.revealElement.mockReturnValueOnce({
+    scrollable: document.documentElement,
+    scrollTop: document.documentElement.scrollTop,
+    moved: true,
+  });
+  expect(host.scroll().reveal('#item-2')).toBe(true);
+  const currentTarget = scroll.revealElement.mock.lastCall?.[1]?.scrollable ?? document;
+
+  container.scrollTop = 30;
+  container.dispatchEvent(new Event('scroll'));
+  currentTarget.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(100);
+  TestBed.tick();
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+  fixture.destroy();
+  currentTarget.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(100);
+  TestBed.tick();
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
 });
 
 it('supports multiple anchorPrefixes and excludes non-matching and generated IDs', () => {

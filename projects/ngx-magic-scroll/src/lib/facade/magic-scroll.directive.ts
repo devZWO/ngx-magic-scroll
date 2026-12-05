@@ -233,6 +233,7 @@ export class MagicScrollDirective {
 
   /** Monotonically increasing revision counter triggering debounced URL fragment updates. */
   private readonly scrollRevision = signal(0);
+  private discardedScrollRevision = 0;
 
   /** Flag indicating whether the initial restoration phase has been executed. */
   private initialized = false;
@@ -279,6 +280,7 @@ export class MagicScrollDirective {
   private readonly pendingReset = signal<{ committed: boolean } | null>(null);
 
   private readonly target = signal<HTMLElement | Document | undefined>(undefined);
+  private revealScrollPosition?: { readonly target: EventTarget; readonly scrollTop: number };
   private timer?: ReturnType<typeof setTimeout>;
   /** Active DOM mutation observer used to retry pending scroll destinations once target anchor elements are inserted. */
   private retryObserver?: MutationObserver;
@@ -373,6 +375,7 @@ export class MagicScrollDirective {
     });
     destroyRef.onDestroy(() => {
       this.pendingReset.set(null);
+      this.revealScrollPosition = undefined;
       this.detachListeners();
       this.document.defaultView?.removeEventListener('resize', this.onResize);
       this.discardPendingPublication();
@@ -589,8 +592,10 @@ export class MagicScrollDirective {
     // Phase 4: Scroll revision debounced publication to URL fragment.
     // Re-evaluates nearest anchor and commits it to the URL router after debounce delay.
     effect(() => {
+      const revision = this.scrollRevision();
       if (
-        !this.scrollRevision() ||
+        !revision ||
+        revision <= this.discardedScrollRevision ||
         this.publicationSuspensions > 0 ||
         untracked(this.pendingReset) ||
         this.layoutCorrectionFrameId !== undefined
@@ -615,6 +620,8 @@ export class MagicScrollDirective {
   discardPendingPublication(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
+    this.discardedScrollRevision = this.scrollRevision();
+    this.fragment.discardPendingScrollSpyPublication();
   }
 
   /**
@@ -664,6 +671,7 @@ export class MagicScrollDirective {
   private prepareRouteDestination(target: string | null): void {
     this.passiveReorder.set(false);
     this.discardPendingPublication();
+    this.revealScrollPosition = undefined;
     this.stickyDestination = null;
     this.cancelScheduledFocus();
     this.cancelLayoutPreservation();
@@ -716,7 +724,7 @@ export class MagicScrollDirective {
   private setLocalFragment(value: string): void {
     // Untracked: phase 4 must only re-run on scroll revisions, never on fragment changes.
     if (value === untracked(() => this.fragment())) return;
-    this.fragment.set(value);
+    this.fragment.setScrollSpy(value);
   }
 
   /**
@@ -747,6 +755,66 @@ export class MagicScrollDirective {
   }
 
   /**
+   * Synchronously reveals an already rendered target within this region without changing URL state.
+   *
+   * @param target - An eligible anchor ID (with or without `#`) or a descendant HTMLElement.
+   * @returns `true` only when the region's scroll position actually changed.
+   *
+   * @remarks
+   * Visible targets, missing or unrendered targets, and elements owned by another region return
+   * `false`. This operation never transfers focus or changes restoration state.
+   */
+  reveal(target: string | HTMLElement): boolean {
+    const view = this.document.defaultView;
+    if (!view) return false;
+
+    let targetEl: HTMLElement | undefined;
+    if (typeof target === 'string') {
+      const clean = target.replace(/^#/, '');
+      targetEl = this.anchors().find((el) => el.id === clean);
+    } else {
+      if (
+        target.ownerDocument !== this.document ||
+        target === this.host ||
+        !this.host.contains(target) ||
+        target.closest('[magicScroll]') !== this.host
+      ) {
+        return false;
+      }
+      targetEl = target;
+    }
+
+    if (!targetEl?.isConnected) return false;
+
+    const result = this.service.revealElement(targetEl, {
+      scrollable: this.scrollable(),
+      topOffset: this.offset(),
+      bottomOffset: this.options().bottomOffset,
+    });
+    if (!result) return false;
+
+    this.discardPendingPublication();
+    this.cancelScheduledFocus();
+    this.refreshTarget();
+    this.cancelLayoutPreservation();
+    const wasSmoothNavigating = this.isSmoothNavigating;
+    this.revealScrollPosition = { target: this.target()!, scrollTop: result.scrollTop };
+    if (!result.moved && wasSmoothNavigating) {
+      result.scrollable.scrollTo({ top: result.scrollTop, behavior: 'instant' });
+    }
+    this.cancelSmoothNavigation();
+    this.pendingLayoutPreservation = false;
+    if (result.moved) {
+      const anchor = this.resolveActiveAnchor();
+      if (anchor) {
+        this.liveAnchor.set(anchor);
+        this.updateSavedDisplacement(anchor);
+      }
+    }
+    return result.moved;
+  }
+
+  /**
    * Explicitly scrolls the viewport to the target anchor identifier.
    *
    * @param anchor - Target anchor ID (with or without leading `#`).
@@ -763,6 +831,7 @@ export class MagicScrollDirective {
    */
   scrollTo(anchor: string, options: MagicScrollToOptions = {}): boolean {
     this.refreshTarget();
+    this.revealScrollPosition = undefined;
     this.cancelScheduledFocus();
     this.discardPendingPublication();
     const clean = anchor.replace(/^#/, '');
@@ -792,7 +861,7 @@ export class MagicScrollDirective {
       this.pendingDestination = null;
       this.cancelDestinationRetry();
       this.cancelLayoutPreservation();
-      this.setLocalFragment(clean);
+      this.fragment.setIntentional(clean);
     }
     if (options.focus && targetEl) {
       if (executed && willScroll && this.hasSmoothScrollBehavior(behavior)) {
@@ -996,12 +1065,18 @@ export class MagicScrollDirective {
     const anchorEl = this.anchors().find((el) => el.id === anchorId);
     if (!anchorEl?.isConnected) return undefined;
     const scrollable = this.scrollable();
-    const containerRect = scrollable?.getBoundingClientRect();
-    const topBoundary = (containerRect?.top ?? 0) + this.offset();
-    const viewportBottom =
-      containerRect?.bottom ??
-      this.document.defaultView?.innerHeight ??
-      this.document.documentElement.clientHeight;
+    const isDocument =
+      !scrollable ||
+      scrollable === this.document.documentElement ||
+      scrollable === this.document.body;
+    const viewportTop = isDocument
+      ? 0
+      : scrollable.getBoundingClientRect().top + scrollable.clientTop;
+    const viewportHeight = isDocument
+      ? this.document.documentElement.clientHeight
+      : scrollable.clientHeight;
+    const topBoundary = viewportTop + this.offset();
+    const viewportBottom = viewportTop + viewportHeight;
     const bottomBoundary = Math.max(
       topBoundary,
       viewportBottom - Math.max(0, this.options().bottomOffset),
@@ -1034,7 +1109,9 @@ export class MagicScrollDirective {
       this.document.documentElement;
     const isDocument =
       scrollable === this.document.documentElement || scrollable === this.document.body;
-    const containerTop = isDocument ? 0 : scrollable.getBoundingClientRect().top;
+    const containerTop = isDocument
+      ? 0
+      : scrollable.getBoundingClientRect().top + scrollable.clientTop;
     const viewportHeight = isDocument
       ? this.document.documentElement.clientHeight
       : scrollable.clientHeight;
@@ -1136,7 +1213,9 @@ export class MagicScrollDirective {
       !scrollable ||
       scrollable === this.document.documentElement ||
       scrollable === this.document.body;
-    const containerTop = isDocument ? 0 : scrollable.getBoundingClientRect().top;
+    const containerTop = isDocument
+      ? 0
+      : scrollable.getBoundingClientRect().top + scrollable.clientTop;
     const topBoundary = containerTop + this.offset();
     this.savedDisplacement = anchorEl.getBoundingClientRect().top - topBoundary;
   }
@@ -1148,6 +1227,9 @@ export class MagicScrollDirective {
   private refreshTarget(): void {
     const target = this.scrollable() ?? this.document;
     if (target !== this.target()) {
+      if (this.revealScrollPosition?.target === this.target()) {
+        this.revealScrollPosition = undefined;
+      }
       this.detachListeners();
       this.target.set(target);
       this.attachListeners(target);
@@ -1342,6 +1424,15 @@ export class MagicScrollDirective {
   private readonly onScroll = () => {
     if (!this.initialized || this.pendingReset() || this.layoutCorrectionFrameId !== undefined)
       return;
+    const revealScrollPosition = this.revealScrollPosition;
+    if (revealScrollPosition && revealScrollPosition.target === this.target()) {
+      const scrollable =
+        this.scrollable() ??
+        (this.document.scrollingElement as HTMLElement | null) ??
+        this.document.documentElement;
+      if (scrollable.scrollTop === revealScrollPosition.scrollTop) return;
+      this.revealScrollPosition = undefined;
+    }
     if (!this.isSmoothNavigating) {
       const anchor = this.resolveActiveAnchor();
       if (anchor) {

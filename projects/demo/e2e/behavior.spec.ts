@@ -25,24 +25,30 @@ for (const { behavior, cssSmooth } of [
     // Keep the navigation and the viewport visible so Playwright need not scroll the page.
     await page.evaluate(() => window.scrollTo(0, 0));
     const outerPosition = await page.evaluate(() => window.scrollY);
-    await page.locator('.viewport').evaluate((el) => {
+    const viewport = page.locator('.viewport');
+    const start = await viewport.evaluate((el) => {
       const samples: number[] = [];
-      el.addEventListener('scroll', () => {
-        samples.push(el.scrollTop);
-        el.setAttribute('data-scroll-samples', JSON.stringify(samples));
-      });
+      el.addEventListener('scroll', () => samples.push(el.scrollTop));
+      el.addEventListener(
+        'scrollend',
+        () => el.setAttribute('data-scroll-samples', JSON.stringify(samples)),
+        { once: true },
+      );
+      return el.scrollTop;
     });
     await page.getByRole('button', { name: 'kapitel-4', exact: true }).click();
+    await expect(viewport).toHaveAttribute('data-scroll-samples', /\[\d/);
     await atOffset(page, '#kapitel-4', '.viewport', 20);
     await expect(page).toHaveURL(/#kapitel-4$/);
-    const target = await page.locator('.viewport').evaluate((el) => el.scrollTop);
-    const samples: number[] = JSON.parse(
-      (await page.locator('.viewport').getAttribute('data-scroll-samples')) ?? '[]',
-    );
-    const intermediate = samples.filter((value) => value > 2 && value < target - 2);
-    if (behavior === 'smooth' || (behavior === 'auto' && cssSmooth))
+    const target = await viewport.evaluate((el) => el.scrollTop);
+    const samples: number[] = JSON.parse((await viewport.getAttribute('data-scroll-samples'))!);
+    const intermediate = [...new Set(samples)].filter((value) => value > start && value < target);
+    if (behavior === 'smooth' || (behavior === 'auto' && cssSmooth)) {
       expect(intermediate.length).toBeGreaterThan(1);
-    else expect(intermediate).toEqual([]);
+      expect(intermediate.some((value) => value > start + 2 && value < target - 2)).toBe(true);
+    } else {
+      expect(intermediate).toEqual([]);
+    }
     expect(await page.evaluate(() => window.scrollY)).toBe(outerPosition);
   });
 }

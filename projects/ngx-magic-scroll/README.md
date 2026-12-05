@@ -115,6 +115,37 @@ Reactive getters must read signals. TanStack query results can satisfy this cont
 
 Each new or superseding route destination receives a new revision. Consumers coordinating asynchronous fallback work should retain both the destination and revision and ignore a completion when either no longer matches. Wheel and touch events in the active scroll context cancel a pending restore. Recognized scroll-navigation keys also cancel it unless the event targets an editable control. An explicit successful `scrollTo()` publishes a new restored destination.
 
+## Reveal already rendered content
+
+Available since `1.5.0`.
+
+Use `scroll.reveal(target)` when the application has selected a fallback or return target that is
+already rendered, but should not become a new route fragment. A string target uses the region's
+normal anchor selection and accepts an optional leading `#`. An `HTMLElement` may be an ID-less
+descendant; its nearest `[magicScroll]` host must be this region. Both forms use this region's
+scroll container, measured header and `headerOffset`/`bottomOffset`, and move instantly.
+
+```ts
+const status = scroll.restorationStatus();
+if (
+  status.state === 'pending' &&
+  status.destination === attempt.destination &&
+  status.revision === attempt.revision &&
+  !projectIsAvailable
+) {
+  scroll.reveal(projectHighlights);
+}
+```
+
+Check destination, revision and state after the consumer has rendered its fallback and immediately
+before calling `reveal()`. Its boolean is `true` only when the scroll position actually changed;
+`false` includes already visible or scroll-limited targets as well as missing, detached, unrendered
+or foreign targets. It never focuses the target, synchronizes the fragment or advances restoration
+status. For a return-to-control flow, the consumer validates its original history-entry identity and
+the matching `restored` revision, then calls `button.focus({ preventScroll: true })` itself before
+`reveal(button)`. Use `scrollTo()` instead when the user requested anchor navigation and the fragment
+should change.
+
 ## Public API and migration
 
 The package exports `MagicScrollDirective`, `ScrollAnchorDirective` and `provideMagicScroll`,

@@ -68,6 +68,113 @@ export class ProjectSectionsComponent {
 
 `scrollTo()` scrolls smoothly by default and synchronizes the fragment. `activeAnchor()` exposes that fragment; scroll-spy updates use a 500 ms debounce by default. IDs must be unique in the document and remain stable across renders.
 
+### Reveal an application-selected fallback
+
+Available since `1.5.0`.
+
+Keep `scrollTo()` for user-requested anchor navigation. If application data shows that the requested
+project is missing, `reveal()` can expose the already rendered Project Highlights section without
+changing the requested URL. The consumer captures the pending destination/revision, waits for its
+render, and checks them again immediately before the one-time correction:
+
+Try the [Reveal demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/reveal) to run this fallback
+and compare it with returning to visible and header-hidden controls.
+
+```mermaid
+flowchart LR
+  Request[Request #projekt-99] --> Restore[Restore requested location]
+  Restore --> Lookup[Finish project lookup]
+  Lookup -->|project unavailable| Reveal[Show Project Highlights]
+  Reveal --> Keep[Keep requested address and restoration state]
+  Restore -->|return from Inspector| Focus[Focus original button]
+  Focus --> Visible{Already visible?}
+  Visible -->|yes| Still[Keep the list still]
+  Visible -->|no| Local[Reveal it below the header]
+```
+
+<!-- recipe-check: scroll-to-anchor-reveal.ts -->
+
+```ts
+import { Component, ElementRef, effect, signal, viewChild } from '@angular/core';
+import { MagicScrollDirective, provideMagicScroll } from '@devzwo/ngx-magic-scroll';
+
+interface Project {
+  readonly id: string;
+}
+
+interface RestorationAttempt {
+  readonly destination: string;
+  readonly revision: number;
+}
+
+@Component({
+  selector: 'app-project-fallback',
+  imports: [MagicScrollDirective],
+  providers: [provideMagicScroll({ anchorPrefixes: ['project-'] })],
+  template: `
+    <button type="button" (click)="onProjectsLoaded([{ id: '1' }, { id: '2' }])">
+      Resolve project availability
+    </button>
+    <p role="status">{{ result() }}</p>
+    <div magicScroll #scroll="magicScroll">
+      <section id="project-highlights" #projectHighlights>
+        <h2>Project Highlights</h2>
+      </section>
+      @for (project of projects(); track project.id) {
+        <section [id]="'project-' + project.id">
+          <h2>Project {{ project.id }}</h2>
+        </section>
+      }
+    </div>
+  `,
+})
+export class ProjectFallbackComponent {
+  readonly projects = signal<readonly Project[]>([]);
+  readonly result = signal('Waiting for project availability.');
+  readonly scroll = viewChild.required(MagicScrollDirective);
+  private readonly projectHighlights =
+    viewChild.required<ElementRef<HTMLElement>>('projectHighlights');
+  private readonly attempt = signal<RestorationAttempt | null>(null);
+
+  constructor() {
+    effect(() => {
+      const status = this.scroll().restorationStatus();
+      if (this.attempt() || status.state !== 'pending' || status.destination !== 'project-404') {
+        return;
+      }
+      this.attempt.set({ destination: status.destination, revision: status.revision });
+    });
+  }
+
+  onProjectsLoaded(projects: readonly Project[]) {
+    this.projects.set(projects);
+    const attempt = this.attempt();
+    const scroll = this.scroll();
+    const status = scroll.restorationStatus();
+    const target = this.projectHighlights().nativeElement;
+    if (
+      !attempt ||
+      !target.isConnected ||
+      status.state !== 'pending' ||
+      status.destination !== attempt.destination ||
+      status.revision !== attempt.revision ||
+      projects.some((project) => `project-${project.id}` === attempt.destination)
+    ) {
+      return;
+    }
+
+    this.result.set('Project 404 is missing; showing highlights.');
+    scroll.reveal(target);
+  }
+}
+```
+
+`reveal()` returns `true` only when the scroll position changes. A visible target, a scroll limit, or
+an invalid/missing target returns `false`; it never focuses the target or marks either the fallback
+or missing project as restored. If returning to an inspector instead, keep the history-entry identity
+in the application, validate the matching `restored` revision, focus the ID-less trigger with
+`focus({ preventScroll: true })`, then call `reveal(trigger)`.
+
 ### Override one interaction
 
 For a particular button, pass per-call options:

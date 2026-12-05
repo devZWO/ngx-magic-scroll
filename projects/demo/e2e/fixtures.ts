@@ -19,17 +19,17 @@ export const test = base.extend<{ runtimeErrors: void }>({
 export async function atOffset(page: Page, anchor: string, container: string, offset: number) {
   await expect
     .poll(() =>
-      page
-        .locator(anchor)
-        .evaluate(
-          (el, args) =>
-            Math.abs(
-              el.getBoundingClientRect().top -
-                document.querySelector(args.container)!.getBoundingClientRect().top -
-                args.offset,
-            ),
-          { container, offset },
-        ),
+      page.locator(anchor).evaluate(
+        (el, args) => {
+          const scrollport = document.querySelector<HTMLElement>(args.container)!;
+          return Math.abs(
+            el.getBoundingClientRect().top -
+              (scrollport.getBoundingClientRect().top + scrollport.clientTop) -
+              args.offset,
+          );
+        },
+        { container, offset },
+      ),
     )
     .toBeLessThan(2);
 }
@@ -43,7 +43,10 @@ export async function placeAnchor(page: Page, anchor: string, container: string,
     (el, args) => {
       const scroller = document.querySelector<HTMLElement>(args.container)!;
       scroller.scrollBy({
-        top: el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - args.top,
+        top:
+          el.getBoundingClientRect().top -
+          (scroller.getBoundingClientRect().top + scroller.clientTop) -
+          args.top,
         behavior: 'instant',
       });
     },
