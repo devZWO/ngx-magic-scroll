@@ -280,7 +280,7 @@ export class MagicScrollDirective {
   private readonly pendingReset = signal<{ committed: boolean } | null>(null);
 
   private readonly target = signal<HTMLElement | Document | undefined>(undefined);
-  private revealScrollPosition?: { readonly target: EventTarget; readonly scrollTop: number };
+  private revealScroll?: { readonly scrollable: HTMLElement; scrollTop: number; settling: boolean };
   private timer?: ReturnType<typeof setTimeout>;
   /** Active DOM mutation observer used to retry pending scroll destinations once target anchor elements are inserted. */
   private retryObserver?: MutationObserver;
@@ -375,7 +375,6 @@ export class MagicScrollDirective {
     });
     destroyRef.onDestroy(() => {
       this.pendingReset.set(null);
-      this.revealScrollPosition = undefined;
       this.detachListeners();
       this.document.defaultView?.removeEventListener('resize', this.onResize);
       this.discardPendingPublication();
@@ -537,6 +536,7 @@ export class MagicScrollDirective {
           this.scrollable() ?? this.document.scrollingElement ?? this.document.documentElement;
         // An anchor may sit below padding or a header. Reset the scroll offset itself and let
         // the normal spy choose a visible anchor, including when no scroll event will be emitted.
+        this.revealScroll = undefined;
         scrollable.scrollTo({ top: 0, behavior: 'instant' });
         this.onScroll();
       });
@@ -671,7 +671,8 @@ export class MagicScrollDirective {
   private prepareRouteDestination(target: string | null): void {
     this.passiveReorder.set(false);
     this.discardPendingPublication();
-    this.revealScrollPosition = undefined;
+    // The old reveal's scroll event can still be queued even after navigation finishes.
+    if (!this.revealScroll?.settling) this.revealScroll = undefined;
     this.stickyDestination = null;
     this.cancelScheduledFocus();
     this.cancelLayoutPreservation();
@@ -798,7 +799,11 @@ export class MagicScrollDirective {
     this.refreshTarget();
     this.cancelLayoutPreservation();
     const wasSmoothNavigating = this.isSmoothNavigating;
-    this.revealScrollPosition = { target: this.target()!, scrollTop: result.scrollTop };
+    this.revealScroll = {
+      scrollable: result.scrollable,
+      scrollTop: result.scrollTop,
+      settling: result.moved || this.revealScroll?.settling === true,
+    };
     if (!result.moved && wasSmoothNavigating) {
       result.scrollable.scrollTo({ top: result.scrollTop, behavior: 'instant' });
     }
@@ -831,7 +836,7 @@ export class MagicScrollDirective {
    */
   scrollTo(anchor: string, options: MagicScrollToOptions = {}): boolean {
     this.refreshTarget();
-    this.revealScrollPosition = undefined;
+    if (!this.revealScroll?.settling) this.revealScroll = undefined;
     this.cancelScheduledFocus();
     this.discardPendingPublication();
     const clean = anchor.replace(/^#/, '');
@@ -1227,9 +1232,6 @@ export class MagicScrollDirective {
   private refreshTarget(): void {
     const target = this.scrollable() ?? this.document;
     if (target !== this.target()) {
-      if (this.revealScrollPosition?.target === this.target()) {
-        this.revealScrollPosition = undefined;
-      }
       this.detachListeners();
       this.target.set(target);
       this.attachListeners(target);
@@ -1241,6 +1243,7 @@ export class MagicScrollDirective {
    */
   private attachListeners(target: EventTarget): void {
     target.addEventListener('scroll', this.onScroll);
+    target.addEventListener('scrollend', this.settleRevealScroll);
     target.addEventListener('wheel', this.onUserIntent, { passive: true });
     target.addEventListener('touchstart', this.onUserIntent, { passive: true });
     target.addEventListener('touchmove', this.onUserIntent, { passive: true });
@@ -1333,11 +1336,13 @@ export class MagicScrollDirective {
    * Detaches all registered event listeners to ensure clean teardown without memory leaks.
    */
   private detachListeners(): void {
+    this.revealScroll = undefined;
     const target = this.target();
     if (!target) return;
     this.cancelScheduledFocus();
     this.cancelSmoothNavigation();
     target.removeEventListener('scroll', this.onScroll);
+    target.removeEventListener('scrollend', this.settleRevealScroll);
     target.removeEventListener('wheel', this.onUserIntent);
     target.removeEventListener('touchstart', this.onUserIntent);
     target.removeEventListener('touchmove', this.onUserIntent);
@@ -1350,6 +1355,7 @@ export class MagicScrollDirective {
    * and cancel delayed restorations prior to data readiness.
    */
   private readonly onUserIntent = () => {
+    this.settleRevealScroll();
     this.pendingReset.set(null);
     this.userInterrupted = true;
     this.cancelRestorationForUserIntent();
@@ -1417,6 +1423,14 @@ export class MagicScrollDirective {
     }
   };
 
+  private readonly settleRevealScroll = () => {
+    const reveal = this.revealScroll;
+    if (!reveal?.settling) return;
+    // A notification can still be queued at handoff; require movement from this position.
+    reveal.scrollTop = reveal.scrollable.scrollTop;
+    reveal.settling = false;
+  };
+
   /**
    * Handles scroll events by immediately updating `liveAnchor` for position preservation,
    * while debouncing `scrollRevision` increments to update the browser URL fragment without thrashing history.
@@ -1424,14 +1438,11 @@ export class MagicScrollDirective {
   private readonly onScroll = () => {
     if (!this.initialized || this.pendingReset() || this.layoutCorrectionFrameId !== undefined)
       return;
-    const revealScrollPosition = this.revealScrollPosition;
-    if (revealScrollPosition && revealScrollPosition.target === this.target()) {
-      const scrollable =
-        this.scrollable() ??
-        (this.document.scrollingElement as HTMLElement | null) ??
-        this.document.documentElement;
-      if (scrollable.scrollTop === revealScrollPosition.scrollTop) return;
-      this.revealScrollPosition = undefined;
+    const reveal = this.revealScroll;
+    if (reveal) {
+      // The browser can coalesce position changes before delivering the correction's scroll events.
+      if (reveal.settling || reveal.scrollable.scrollTop === reveal.scrollTop) return;
+      this.revealScroll = undefined;
     }
     if (!this.isSmoothNavigating) {
       const anchor = this.resolveActiveAnchor();

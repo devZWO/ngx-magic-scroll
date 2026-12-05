@@ -275,6 +275,9 @@ function setup(fragment: string | null = 'item-1', initialId?: number) {
     ) {
       currentNav = { extras, trigger, id };
     },
+    finishNavigation() {
+      currentNav = null;
+    },
   };
   TestBed.configureTestingModule({
     imports: [Host],
@@ -1134,7 +1137,43 @@ it('discards an old spy timer and late correction events but publishes the next 
   expect(routeFragment.value).toBe('original');
   expect(host.scroll().restorationStatus()).toEqual(restorationStatus);
 
+  container.dispatchEvent(new Event('scrollend'));
   container.scrollTop = 0.5;
+  container.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(50);
+  TestBed.tick();
+  expect(router.navigateByUrl).toHaveBeenCalledOnce();
+  expect(router.createUrlTree).toHaveBeenCalledWith(
+    [],
+    expect.objectContaining({ fragment: 'item-1', queryParamsHandling: 'preserve' }),
+  );
+});
+
+it('keeps the fragment when the first reveal scroll event arrives with a layout offset', () => {
+  vi.useFakeTimers();
+  const { host, container, region, render, scroll, router } = setup('original');
+  host.source.set([]);
+  host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+  render();
+  const directive = host.scroll();
+  const restorationStatus = directive.restorationStatus();
+  const action = document.createElement('button');
+  region.append(action);
+
+  container.scrollTop = 100;
+  scroll.revealElement.mockReturnValueOnce({ scrollable: container, scrollTop: 100, moved: true });
+  expect(directive.reveal(action)).toBe(true);
+
+  // The browser can adjust the position before delivering the queued scroll event.
+  container.scrollTop = 102;
+  container.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(50);
+  TestBed.tick();
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+  expect(directive.restorationStatus()).toEqual(restorationStatus);
+
+  container.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+  container.scrollTop = 222;
   container.dispatchEvent(new Event('scroll'));
   vi.advanceTimersByTime(50);
   TestBed.tick();
@@ -1165,6 +1204,117 @@ it('keeps repeated correction events suppressed at the latest measured container
   vi.advanceTimersByTime(100);
   TestBed.tick();
   expect(router.navigateByUrl).not.toHaveBeenCalled();
+});
+
+it('suppresses changing correction positions until scrollend and then accepts a new scroll', () => {
+  vi.useFakeTimers();
+  const { host, container, render, router } = setup('original');
+  host.source.set([]);
+  host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+  render();
+  expect(host.scroll().reveal('#item-1')).toBe(true);
+
+  for (const position of [2, 9]) {
+    container.scrollTop = position;
+    container.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(50);
+    TestBed.tick();
+  }
+  container.dispatchEvent(new Event('scrollend'));
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+  container.scrollTop = 120;
+  container.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(50);
+  TestBed.tick();
+  expect(router.navigateByUrl).toHaveBeenCalledOnce();
+});
+
+it('publishes a wheel scroll that starts before the queued reveal event', () => {
+  vi.useFakeTimers();
+  const { host, container, render, router } = setup('original');
+  host.source.set([]);
+  host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+  render();
+  expect(host.scroll().reveal('#item-1')).toBe(true);
+
+  container.scrollTop = 2;
+  container.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+  container.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(50);
+  TestBed.tick();
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+  container.scrollTop = 122;
+  container.dispatchEvent(new Event('scroll'));
+  container.dispatchEvent(new Event('scrollend'));
+  vi.advanceTimersByTime(50);
+  TestBed.tick();
+  expect(router.navigateByUrl).toHaveBeenCalledOnce();
+});
+
+it('does not let an old reveal event replace a newer navigation in the same region', () => {
+  vi.useFakeTimers();
+  const { host, container, render, routeFragment, router } = setup('original');
+  host.source.set([]);
+  host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+  render();
+  const directive = host.scroll();
+  expect(directive.reveal('#item-1')).toBe(true);
+
+  const url = '/test?query=2';
+  router.setNavigation({}, 'imperative', 1);
+  router.events.next(new NavigationStart(1, url));
+  routeFragment.next(null);
+  router.url = url;
+  router.events.next(new NavigationEnd(1, url, url));
+  router.finishNavigation();
+  render();
+  const newStatus = directive.restorationStatus();
+  expect(newStatus).toEqual({ state: 'idle', revision: 1 });
+
+  container.scrollTop = 2;
+  container.dispatchEvent(new Event('scroll'));
+  container.dispatchEvent(new Event('scrollend'));
+  vi.advanceTimersByTime(50);
+  TestBed.tick();
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+  expect(directive.restorationStatus()).toEqual(newStatus);
+
+  container.scrollTop = 120;
+  container.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(50);
+  TestBed.tick();
+  expect(router.navigateByUrl).toHaveBeenCalledOnce();
+});
+
+it('publishes an explicit scrollTo destination while a reveal scroll event is still queued', () => {
+  vi.useFakeTimers();
+  const { host, container, render, router } = setup('original');
+  host.source.set([]);
+  host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+  render();
+  const directive = host.scroll();
+  expect(directive.reveal('#item-1')).toBe(true);
+  expect(directive.scrollTo('item-2', { behavior: 'instant' })).toBe(true);
+  render();
+  expect(router.navigateByUrl).toHaveBeenCalledOnce();
+  expect(router.createUrlTree).toHaveBeenCalledWith(
+    [],
+    expect.objectContaining({ fragment: 'item-2' }),
+  );
+
+  container.scrollTop = 2;
+  container.dispatchEvent(new Event('scroll'));
+  container.dispatchEvent(new Event('scrollend'));
+  vi.advanceTimersByTime(50);
+  TestBed.tick();
+  expect(router.navigateByUrl).toHaveBeenCalledOnce();
+  expect(directive.restorationStatus()).toEqual({
+    state: 'restored',
+    revision: 1,
+    destination: 'item-2',
+  });
 });
 
 it('clears reveal event ownership on container changes and destroy', () => {

@@ -1,5 +1,11 @@
 # Changelog
 
+## Release v1.5.1 (2026-12-05)
+
+### Bug Fixes & Behavioral Changes
+
+- Prevent delayed scroll-spy updates after `MagicScrollDirective.reveal()` from replacing the current URL fragment and history entry. Subsequent user scrolling and navigation continue to update the fragment normally.
+
 ## Release v1.5.0 (2026-12-05)
 
 ### Features
