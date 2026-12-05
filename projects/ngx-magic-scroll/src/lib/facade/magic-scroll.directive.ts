@@ -280,7 +280,14 @@ export class MagicScrollDirective {
   private readonly pendingReset = signal<{ committed: boolean } | null>(null);
 
   private readonly target = signal<HTMLElement | Document | undefined>(undefined);
-  private revealScroll?: { readonly scrollable: HTMLElement; scrollTop: number; settling: boolean };
+  private revealScroll?: {
+    readonly scrollable: HTMLElement;
+    scrollTop: number;
+    settling: boolean;
+    scrollbarHeld: boolean;
+    endedWhilePressed?: boolean;
+  };
+  private scrollbarPress?: { readonly pointerId: number; readonly clientY: number };
   private timer?: ReturnType<typeof setTimeout>;
   /** Active DOM mutation observer used to retry pending scroll destinations once target anchor elements are inserted. */
   private retryObserver?: MutationObserver;
@@ -671,8 +678,7 @@ export class MagicScrollDirective {
   private prepareRouteDestination(target: string | null): void {
     this.passiveReorder.set(false);
     this.discardPendingPublication();
-    // The old reveal's scroll event can still be queued even after navigation finishes.
-    if (!this.revealScroll?.settling) this.revealScroll = undefined;
+    this.prepareRevealForNavigation();
     this.stickyDestination = null;
     this.cancelScheduledFocus();
     this.cancelLayoutPreservation();
@@ -799,10 +805,12 @@ export class MagicScrollDirective {
     this.refreshTarget();
     this.cancelLayoutPreservation();
     const wasSmoothNavigating = this.isSmoothNavigating;
+    const settling = result.moved || this.revealScroll?.settling === true;
     this.revealScroll = {
       scrollable: result.scrollable,
       scrollTop: result.scrollTop,
-      settling: result.moved || this.revealScroll?.settling === true,
+      settling,
+      scrollbarHeld: settling && this.scrollbarPress !== undefined,
     };
     if (!result.moved && wasSmoothNavigating) {
       result.scrollable.scrollTo({ top: result.scrollTop, behavior: 'instant' });
@@ -836,7 +844,7 @@ export class MagicScrollDirective {
    */
   scrollTo(anchor: string, options: MagicScrollToOptions = {}): boolean {
     this.refreshTarget();
-    if (!this.revealScroll?.settling) this.revealScroll = undefined;
+    this.prepareRevealForNavigation();
     this.cancelScheduledFocus();
     this.discardPendingPublication();
     const clean = anchor.replace(/^#/, '');
@@ -1243,12 +1251,17 @@ export class MagicScrollDirective {
    */
   private attachListeners(target: EventTarget): void {
     target.addEventListener('scroll', this.onScroll);
-    target.addEventListener('scrollend', this.settleRevealScroll);
+    target.addEventListener('scrollend', this.onRevealScrollEnd);
+    target.addEventListener('pointerdown', this.onScrollbarPointerDown, true);
     target.addEventListener('wheel', this.onUserIntent, { passive: true });
     target.addEventListener('touchstart', this.onUserIntent, { passive: true });
     target.addEventListener('touchmove', this.onUserIntent, { passive: true });
     target.addEventListener('keydown', this.onKeyDown);
     this.document.addEventListener('keydown', this.onKeyDown);
+    const view = this.document.defaultView;
+    view?.addEventListener('pointerup', this.onScrollbarPointerEnd, true);
+    view?.addEventListener('pointercancel', this.onScrollbarPointerEnd, true);
+    view?.addEventListener('blur', this.clearScrollbarPointer);
   }
 
   /**
@@ -1337,17 +1350,97 @@ export class MagicScrollDirective {
    */
   private detachListeners(): void {
     this.revealScroll = undefined;
+    this.clearScrollbarPointer();
     const target = this.target();
     if (!target) return;
     this.cancelScheduledFocus();
     this.cancelSmoothNavigation();
     target.removeEventListener('scroll', this.onScroll);
-    target.removeEventListener('scrollend', this.settleRevealScroll);
+    target.removeEventListener('scrollend', this.onRevealScrollEnd);
+    target.removeEventListener('pointerdown', this.onScrollbarPointerDown, true);
     target.removeEventListener('wheel', this.onUserIntent);
     target.removeEventListener('touchstart', this.onUserIntent);
     target.removeEventListener('touchmove', this.onUserIntent);
     target.removeEventListener('keydown', this.onKeyDown);
     this.document.removeEventListener('keydown', this.onKeyDown);
+    const view = this.document.defaultView;
+    view?.removeEventListener('pointerup', this.onScrollbarPointerEnd, true);
+    view?.removeEventListener('pointercancel', this.onScrollbarPointerEnd, true);
+    view?.removeEventListener('blur', this.clearScrollbarPointer);
+  }
+
+  private readonly onScrollbarPointerDown = (event: Event) => {
+    if (!(event instanceof PointerEvent) || event.pointerType !== 'mouse' || event.button !== 0)
+      return;
+
+    const target = this.target();
+    const view = this.document.defaultView;
+    if (!view) return;
+
+    if (target === this.document) {
+      const root = this.document.documentElement;
+      if (
+        event.target !== root ||
+        root.scrollHeight <= root.clientHeight ||
+        event.clientX < root.clientWidth ||
+        event.clientX >= view.innerWidth ||
+        event.clientY < 0 ||
+        event.clientY >= root.clientHeight
+      ) {
+        return;
+      }
+    } else {
+      if (!(target instanceof HTMLElement) || event.target !== target) return;
+      if (target.scrollHeight <= target.clientHeight) return;
+      const bounds = target.getBoundingClientRect();
+      const x = ((event.clientX - bounds.left) * target.offsetWidth) / bounds.width;
+      const y = ((event.clientY - bounds.top) * target.offsetHeight) / bounds.height;
+      if (y < target.clientTop || y >= target.clientTop + target.clientHeight) return;
+      const style = view.getComputedStyle(target);
+      const left = Number.parseFloat(style.borderLeftWidth) || 0;
+      const right = target.offsetWidth - (Number.parseFloat(style.borderRightWidth) || 0);
+      const leftGutter = x >= left && x < target.clientLeft;
+      const rightGutter = x >= target.clientLeft + target.clientWidth && x < right;
+      if (!leftGutter && !rightGutter) return;
+      if (
+        style.getPropertyValue('scrollbar-gutter').includes('both-edges') &&
+        leftGutter !== (style.direction === 'rtl')
+      )
+        return;
+    }
+
+    this.scrollbarPress = { pointerId: event.pointerId, clientY: event.clientY };
+    const reveal = this.revealScroll;
+    if (reveal?.settling) {
+      reveal.scrollbarHeld = true;
+      reveal.endedWhilePressed = false;
+      reveal.scrollTop = reveal.scrollable.scrollTop;
+    }
+  };
+
+  private readonly onScrollbarPointerEnd = (event: PointerEvent) => {
+    const press = this.scrollbarPress;
+    if (!press || event.pointerId !== press.pointerId) return;
+    this.finishScrollbarPress(event.type === 'pointerup' && event.clientY !== press.clientY);
+  };
+
+  private readonly clearScrollbarPointer = () => {
+    this.finishScrollbarPress(false);
+  };
+
+  private finishScrollbarPress(dragged: boolean): void {
+    this.scrollbarPress = undefined;
+    const reveal = this.revealScroll;
+    if (!reveal?.scrollbarHeld) return;
+    reveal.scrollbarHeld = false;
+    if (dragged) {
+      // Chromium delivers native thumb movement as scroll events without pointermove.
+      // Revisit the final position now that pointerup confirms a vertical drag.
+      reveal.settling = false;
+      this.onScroll();
+    } else if (reveal.endedWhilePressed) {
+      this.settleRevealScroll();
+    }
   }
 
   /**
@@ -1423,13 +1516,33 @@ export class MagicScrollDirective {
     }
   };
 
-  private readonly settleRevealScroll = () => {
+  private readonly onRevealScrollEnd = () => {
+    const reveal = this.revealScroll;
+    if (reveal?.scrollbarHeld) {
+      // An instant reveal can emit scrollend while the native thumb is still held.
+      reveal.endedWhilePressed = true;
+      return;
+    }
+    this.settleRevealScroll();
+  };
+
+  private settleRevealScroll(): void {
     const reveal = this.revealScroll;
     if (!reveal?.settling) return;
     // A notification can still be queued at handoff; require movement from this position.
     reveal.scrollTop = reveal.scrollable.scrollTop;
     reveal.settling = false;
-  };
+    reveal.scrollbarHeld = false;
+  }
+
+  private prepareRevealForNavigation(): void {
+    // The old reveal's scroll event can still be queued even after navigation finishes.
+    if (this.revealScroll?.settling) {
+      this.revealScroll.scrollbarHeld = false;
+    } else {
+      this.revealScroll = undefined;
+    }
+  }
 
   /**
    * Handles scroll events by immediately updating `liveAnchor` for position preservation,
