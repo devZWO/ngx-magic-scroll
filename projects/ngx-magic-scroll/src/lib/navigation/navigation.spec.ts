@@ -666,6 +666,8 @@ it('selects visible anchors with defaults, prefixes, header offsets and containe
     provider.getNearestAnchor({ selector: '[id="a"], [id="b"]', headerSelector: '#header' }),
   ).toBe('a');
   const container = element('container', 100, 400);
+  Object.defineProperty(container, 'clientTop', { configurable: true, value: 0 });
+  Object.defineProperty(container, 'clientHeight', { configurable: true, value: 300 });
   container.style.overflowY = 'auto';
   const host = document.createElement('div');
   container.append(host);
@@ -675,6 +677,41 @@ it('selects visible anchors with defaults, prefixes, header offsets and containe
   // Move a to 110..140: a is now fully contained in container [100, 400].
   a.getBoundingClientRect = () => rect(110, 140);
   expect(provider.getNearestAnchor({ hostElement: host })).toBe('a');
+});
+
+it('selects anchors below a sticky header using the inner scrollport boundaries', () => {
+  TestBed.configureTestingModule({ providers: [NearestAnchorProvider] });
+  const provider = TestBed.inject(NearestAnchorProvider);
+  element('sticky-header', 0, 40);
+  const container = element('framed-scrollport', 100, 400);
+  Object.defineProperty(container, 'clientTop', { configurable: true, value: 10 });
+  Object.defineProperty(container, 'clientHeight', { configurable: true, value: 280 });
+  container.style.overflowY = 'auto';
+  const host = document.createElement('div');
+  const underHeader = element('under-header', 145, 175);
+  const visible = element('visible', 160, 190);
+  container.append(host);
+  host.append(underHeader, visible);
+
+  expect(provider.getNearestAnchor({ hostElement: host, headerSelector: '#sticky-header' })).toBe(
+    visible.id,
+  );
+});
+
+it('does not promote an anchor clipped by the inner scrollport bottom over the active anchor', () => {
+  TestBed.configureTestingModule({ providers: [NearestAnchorProvider] });
+  const provider = TestBed.inject(NearestAnchorProvider);
+  const container = element('bottom-framed-scrollport', 100, 400);
+  Object.defineProperty(container, 'clientTop', { configurable: true, value: 10 });
+  Object.defineProperty(container, 'clientHeight', { configurable: true, value: 240 });
+  container.style.overflowY = 'auto';
+  const host = document.createElement('div');
+  const active = element('active', 90, 360);
+  const clipped = element('bottom-clipped', 340, 370);
+  container.append(host);
+  host.append(active, clipped);
+
+  expect(provider.getNearestAnchor({ hostElement: host })).toBe(active.id);
 });
 
 it('prioritizes fully contained sections over partially visible preceding sections (full containment elevation)', () => {
@@ -816,6 +853,8 @@ it('evaluates full containment within scrollable container boundaries', () => {
   const provider = TestBed.inject(NearestAnchorProvider);
 
   const container = element('container', 100, 500);
+  Object.defineProperty(container, 'clientTop', { configurable: true, value: 0 });
+  Object.defineProperty(container, 'clientHeight', { configurable: true, value: 400 });
   container.style.overflowY = 'auto';
   const host = document.createElement('div');
   container.append(host);
@@ -848,6 +887,8 @@ it('applies bottomOffset within scrollable containers', () => {
   const provider = TestBed.inject(NearestAnchorProvider);
 
   const container = element('container', 100, 500);
+  Object.defineProperty(container, 'clientTop', { configurable: true, value: 0 });
+  Object.defineProperty(container, 'clientHeight', { configurable: true, value: 400 });
   container.style.overflowY = 'auto';
   const host = document.createElement('div');
   container.append(host);
@@ -882,6 +923,8 @@ it('clamps bottomOffset when offset exceeds available height so bottomBoundary d
   const provider = TestBed.inject(NearestAnchorProvider);
 
   const container = element('container', 100, 500); // top 100, bottom 500 (height 400)
+  Object.defineProperty(container, 'clientTop', { configurable: true, value: 0 });
+  Object.defineProperty(container, 'clientHeight', { configurable: true, value: 400 });
   container.style.overflowY = 'auto';
   const host = document.createElement('div');
   container.append(host);
@@ -931,6 +974,8 @@ it('applies activationThreshold combined with container bounds, header offset, a
   const provider = TestBed.inject(NearestAnchorProvider);
 
   const container = element('container', 100, 600); // top 100, bottom 600
+  Object.defineProperty(container, 'clientTop', { configurable: true, value: 0 });
+  Object.defineProperty(container, 'clientHeight', { configurable: true, value: 500 });
   container.style.overflowY = 'auto';
   const host = document.createElement('div');
   container.append(host);

@@ -61,7 +61,7 @@ export class NearestAnchorProvider {
    * Calculates the ID of the active anchor based on scroll position and visible area boundaries.
    *
    * 1. Evaluates all eligible anchors within the host or document.
-   * 2. Determines the visible reading area (`topBoundary = scrollableTop + headerOffset + headerHeight`, `bottomBoundary = (containerBottom | viewportHeight) - bottomOffset`).
+   * 2. Determines the visible reading area from the inner scrollport (`topBoundary = scrollportTop + headerOffset + headerHeight`, `bottomBoundary = scrollportBottom - bottomOffset`), or from the document viewport.
    * 3. Prioritizes fully contained anchors (`top >= topBoundary - 1` and `bottom <= bottomBoundary + 1`), selecting the topmost one.
    * 4. Falls back to the anchor that crossed `triggerLine` most recently (`top <= triggerLine + 1`).
    * 5. Falls back to the first anchor if no anchor has crossed the boundary yet.
@@ -99,10 +99,11 @@ export class NearestAnchorProvider {
       !scrollable ||
       scrollable === this.document.documentElement ||
       scrollable === this.document.body;
-    const containerRect = isDocument ? undefined : scrollable.getBoundingClientRect();
-    const topBoundary = (containerRect?.top ?? 0) + offset;
+    const containerRect = isDocument ? undefined : scrollable?.getBoundingClientRect();
+    const scrollportTop = containerRect ? containerRect.top + (scrollable?.clientTop ?? 0) : 0;
+    const topBoundary = scrollportTop + offset;
     const viewportBottom =
-      containerRect?.bottom ??
+      (containerRect ? scrollportTop + (scrollable?.clientHeight ?? 0) : undefined) ??
       this.document.defaultView?.innerHeight ??
       this.document.documentElement.clientHeight;
     const bottomBoundary = Math.max(
