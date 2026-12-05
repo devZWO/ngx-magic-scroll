@@ -28,4 +28,8 @@ export const routes: Routes = [
       return (await import('./slow-lazy-example')).SlowLazyExample;
     },
   },
+  {
+    path: 'reveal',
+    loadComponent: () => import('./reveal-example').then((m) => m.RevealExample),
+  },
 ];

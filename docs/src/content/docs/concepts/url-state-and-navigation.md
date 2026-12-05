@@ -80,6 +80,69 @@ Optionally, passing `{ focus: true }` transfers DOM focus safely to the target a
 
 A call returns `false` when the target is missing, excluded, owned by another region or skipped by the configured visibility rule. A skipped call does not itself update the fragment. Data readiness does not queue explicit calls for later execution.
 
+## Reveal without fragment navigation
+
+Available since `1.5.0`.
+
+`scrollTo()` is for an intentional anchor navigation: it updates the active fragment and restoration
+destination. `reveal()` is for an application decision that must preserve the current URL and
+restoration attempt—for example, showing a fallback after the requested project is found to be
+missing, or returning focus to an ID-less button after Browser Back.
+
+The target must already be rendered. A string uses the same eligible anchors as `scrollTo()` and may
+start with `#`; an `HTMLElement` can be any rendered descendant, including a button without an ID,
+provided its nearest `[magicScroll]` host is the directive receiving the call. The method uses that
+region's scroll container, measured header, `headerOffset` and `bottomOffset`, and scrolls instantly.
+It returns `true` only if the container actually moved. Already visible, missing, unrendered,
+detached, foreign-region and scroll-limited targets return `false`. It does not focus the element,
+change the URL, add a history entry or change `restorationStatus()`.
+
+The application owns the decision and must check the attempt immediately before acting. For a missing
+target, compare the requested destination and saved revision with a still-`pending` status after the
+fallback has rendered. For a return flow, validate the original history-entry marker and the current
+`restored` destination/revision, then focus the button itself with
+`focus({ preventScroll: true })` before revealing it:
+
+```ts
+const status = scroll.restorationStatus();
+if (
+  isOriginalHistoryEntry(attempt.historyEntryToken) &&
+  status.state === 'restored' &&
+  status.destination === attempt.destination &&
+  status.revision === attempt.restorationRevision
+) {
+  trigger.focus({ preventScroll: true });
+  scroll.reveal(trigger);
+}
+```
+
+The comparison uses both destination and revision: two attempts with the same fragment are not the
+same restoration. `reveal()` itself never marks a missing target or its fallback as restored.
+
+```mermaid
+sequenceDiagram
+    participant App as Consumer application
+    participant Directive as MagicScrollDirective
+    participant Service as Internal ScrollService
+    participant Region as Scroll container
+    participant Writer as linkedRouteFragment
+    participant Router as Angular Router
+
+    App->>App: Check destination, revision and pending/restored state
+    App->>Directive: reveal(rendered target)
+    Directive->>Writer: Discard unhanded scroll-spy write
+    Directive->>Service: Resolve region geometry and offsets
+    Service->>Region: scrollTo(reached position, instant)
+    Service-->>Directive: Actual position and movement
+    Region-->>Directive: Native scroll event may arrive later
+    alt Current position equals measured correction
+        Directive->>Directive: Ignore correction event
+    else Position differs (new user scroll)
+        Directive->>Writer: Debounce normal scroll-spy publication
+        Writer->>Router: Replace fragment, preserving query and history entry
+    end
+```
+
 ## Initial restoration reads the entry fragment
 
 When a region is created, it captures the route's current fragment. Once its content is ready and rendered, it attempts to restore that anchor once. This supports opening a section link, reloading it or returning to a routed list whose region is recreated.
@@ -190,4 +253,4 @@ If clicking an item should define the return target, record that item's fragment
 - [Return to a list](../../recipes/return-to-list/) implements the history sequence and an explicit return link.
 - [Anchor navigation](../../recipes/scroll-to-anchor/) builds navigation highlighting and per-action overrides.
 - [Scroll regions and anchor identity](../anchors/) explains eligible targets and shared fragment state.
-- [MagicScrollDirective](../../api/classes/magicscrolldirective/) documents `activeAnchor()`, `scrollTo()`, `discardPendingPublication()` and `suspendPublication()`.
+- [MagicScrollDirective](../../api/classes/magicscrolldirective/) documents `activeAnchor()`, `scrollTo()`, `reveal()`, `restorationStatus()`, `discardPendingPublication()` and `suspendPublication()`.

@@ -20,6 +20,20 @@ export const MAGIC_SCROLL_ORIGIN_KEY = '__ngx_magic_scroll_origin';
  */
 export const MAGIC_SCROLL_ORIGIN_SCROLL_SPY = 'scroll-spy';
 
+type FragmentValue = string | null | undefined;
+type FragmentWriteOrigin = 'scroll-spy' | 'intentional';
+
+interface PendingFragmentWrite {
+  readonly value: FragmentValue;
+  readonly origin: FragmentWriteOrigin;
+}
+
+export interface LinkedRouteFragment extends WritableSignal<FragmentValue> {
+  setScrollSpy(value: FragmentValue): void;
+  setIntentional(value: FragmentValue): void;
+  discardPendingScrollSpyPublication(): void;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
@@ -70,7 +84,7 @@ function pathKey(router: Router, url: string): string {
  * }
  * ```
  */
-export function linkedRouteFragment(): WritableSignal<string | null | undefined> {
+export function linkedRouteFragment(): LinkedRouteFragment {
   const route = inject(ActivatedRoute);
   const router = inject(Router);
   const destroyRef = inject(DestroyRef);
@@ -81,6 +95,40 @@ export function linkedRouteFragment(): WritableSignal<string | null | undefined>
   const events = router.events;
   const canProtectNavigation = typeof currentNavigation === 'function' && Boolean(events);
   let deferredPath: string | undefined;
+  let pendingWrite: PendingFragmentWrite | undefined;
+  let deferredWrite: PendingFragmentWrite | undefined;
+
+  function writeFragment(value: FragmentValue, origin: FragmentWriteOrigin): void {
+    const write = { value, origin };
+    pendingWrite = write;
+    actualFragment.set(value);
+    if (value === fragment()) {
+      pendingWrite = undefined;
+      deferredWrite = undefined;
+      deferredPath = undefined;
+    }
+  }
+
+  function discardPendingScrollSpyPublication(): void {
+    const pendingSpyWrite = pendingWrite?.origin === 'scroll-spy' ? pendingWrite : undefined;
+    const deferredSpyWrite = deferredWrite?.origin === 'scroll-spy' ? deferredWrite : undefined;
+    if (!pendingSpyWrite && !deferredSpyWrite) return;
+
+    if (pendingSpyWrite) pendingWrite = undefined;
+    if (deferredSpyWrite) {
+      deferredWrite = undefined;
+      deferredPath = undefined;
+    }
+
+    const currentValue = untracked(actualFragment);
+    const currentRouteValue = untracked(fragment);
+    const discardedWrite = [deferredSpyWrite, pendingSpyWrite].find(
+      (write) => write?.value === currentValue,
+    );
+    if (discardedWrite && currentValue !== currentRouteValue) {
+      actualFragment.set(currentRouteValue);
+    }
+  }
 
   if (!canProtectNavigation) {
     console.warn(
@@ -96,6 +144,8 @@ export function linkedRouteFragment(): WritableSignal<string | null | undefined>
           // ActivatedRoute does not emit when history restores the same fragment. Explicitly
           // discard the old writable value so a pending spy cannot replace that history entry.
           deferredPath = undefined;
+          pendingWrite = undefined;
+          deferredWrite = undefined;
           actualFragment.set(untracked(fragment));
           return;
         }
@@ -104,6 +154,10 @@ export function linkedRouteFragment(): WritableSignal<string | null | undefined>
         const samePath = pathKey(router, event.urlAfterRedirects) === deferredPath;
         deferredPath = undefined;
         if (samePath) publishDeferredWhenNeeded();
+        else {
+          pendingWrite = undefined;
+          deferredWrite = undefined;
+        }
         return;
       }
 
@@ -152,28 +206,54 @@ export function linkedRouteFragment(): WritableSignal<string | null | undefined>
     if (!canProtectNavigation || !navigation || isLibraryNavigation(navigation)) return false;
 
     deferredPath = pathKey(router, router.url);
+    const value = untracked(actualFragment);
+    deferredWrite = pendingWrite?.value === value ? pendingWrite : undefined;
     return true;
   }
 
   function publishDeferredWhenNeeded(): void {
     // Let the Router finish the current event before starting a replacement fragment navigation.
     queueMicrotask(() => {
-      if (destroyRef.destroyed || actualFragment() === fragment()) return;
+      if (destroyRef.destroyed) return;
+      const value = untracked(actualFragment);
+      if (value === untracked(fragment)) {
+        pendingWrite = undefined;
+        deferredWrite = undefined;
+        deferredPath = undefined;
+        return;
+      }
       // A redirect, superseding navigation or another event subscriber may have started a new user
       // navigation in the meantime; keep waiting for that one instead of cancelling it.
       if (deferWhileForeignNavigation()) return;
 
-      publish(actualFragment());
+      pendingWrite = undefined;
+      deferredWrite = undefined;
+      deferredPath = undefined;
+      publish(value);
     });
   }
 
   effect(() => {
     const newFragment = actualFragment();
     const currentRouteFragment = fragment();
-    if (currentRouteFragment !== newFragment && !deferWhileForeignNavigation()) {
-      publish(newFragment);
+    if (currentRouteFragment === newFragment) {
+      pendingWrite = undefined;
+      deferredWrite = undefined;
+      deferredPath = undefined;
+      return;
     }
+
+    if (deferWhileForeignNavigation()) return;
+
+    pendingWrite = undefined;
+    deferredWrite = undefined;
+    deferredPath = undefined;
+    publish(newFragment);
   });
 
-  return actualFragment;
+  return Object.assign(actualFragment, {
+    setScrollSpy: (value: FragmentValue) => writeFragment(value, 'scroll-spy'),
+    setIntentional: (value: FragmentValue) => writeFragment(value, 'intentional'),
+    discardPendingScrollSpyPublication,
+  });
 }

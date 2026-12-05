@@ -51,6 +51,24 @@ function element(id: string, top: number, bottom?: number) {
   return el;
 }
 
+function renderedElement(id: string, top: number, bottom?: number) {
+  const el = element(id, top, bottom);
+  Object.defineProperty(el, 'getClientRects', {
+    configurable: true,
+    value: () => ({ length: 1 }) as DOMRectList,
+  });
+  return el;
+}
+
+function overrideProperty(target: object, key: string, value: unknown) {
+  const original = Object.getOwnPropertyDescriptor(target, key);
+  Object.defineProperty(target, key, { configurable: true, writable: true, value });
+  return () => {
+    if (original) Object.defineProperty(target, key, original);
+    else Reflect.deleteProperty(target, key);
+  };
+}
+
 beforeEach(() => {
   document.body.innerHTML = '';
 });
@@ -283,6 +301,227 @@ describe('ScrollService', () => {
       }),
     ).toBe(true);
     expect(container.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('reveals a partially obscured element instantly and returns the actual position', () => {
+    const service = TestBed.inject(ScrollService);
+    const container = element('reveal-container', 100, 600);
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 500 });
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 2000 });
+    Object.defineProperty(container, 'scrollTop', {
+      configurable: true,
+      writable: true,
+      value: 200,
+    });
+    const scrollTo = vi.fn(() => {
+      container.scrollTop = 780;
+    });
+    container.scrollTo = scrollTo;
+    const target = renderedElement('reveal-target', 700, 740);
+    target.getBoundingClientRect = () => ({ ...rect(700, 740), height: 0 });
+
+    expect(
+      service.revealElement(target, {
+        scrollable: container,
+        topOffset: 20,
+        bottomOffset: 40,
+      }),
+    ).toEqual({ scrollable: container, scrollTop: 780, moved: true });
+    expect(scrollTo).toHaveBeenCalledWith({ top: 780, behavior: 'instant' });
+  });
+
+  it('does not move fully visible or area-filling large elements and respects empty viewports', () => {
+    const service = TestBed.inject(ScrollService);
+    const container = element('reveal-container', 100, 600);
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 500 });
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 2000 });
+    Object.defineProperty(container, 'scrollTop', {
+      configurable: true,
+      writable: true,
+      value: 200,
+    });
+    const scrollTo = vi.fn();
+    container.scrollTo = scrollTo;
+    const visible = renderedElement('visible-reveal-target', 130, 180);
+    const large = renderedElement('large-reveal-target', 100, 700);
+
+    expect(service.revealElement(visible, { scrollable: container, topOffset: 20 })).toEqual({
+      scrollable: container,
+      scrollTop: 200,
+      moved: false,
+    });
+    expect(service.revealElement(large, { scrollable: container, topOffset: 20 })).toEqual({
+      scrollable: container,
+      scrollTop: 200,
+      moved: false,
+    });
+    expect(
+      service.revealElement(visible, {
+        scrollable: container,
+        topOffset: 600,
+        bottomOffset: 40,
+      }),
+    ).toEqual({ scrollable: container, scrollTop: 200, moved: false });
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('aligns oversized targets when they do not fill the usable area and reports clamped no-ops', () => {
+    const service = TestBed.inject(ScrollService);
+    const container = element('reveal-container', 100, 600);
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 500 });
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 1500 });
+    Object.defineProperty(container, 'scrollTop', {
+      configurable: true,
+      writable: true,
+      value: 200,
+    });
+    const scrollTo = vi.fn(() => {
+      container.scrollTop = 580;
+    });
+    container.scrollTo = scrollTo;
+    const oversized = renderedElement('oversized-reveal-target', 500, 1100);
+
+    expect(service.revealElement(oversized, { scrollable: container, topOffset: 20 })).toEqual({
+      scrollable: container,
+      scrollTop: 580,
+      moved: true,
+    });
+    expect(scrollTo).toHaveBeenCalledWith({ top: 580, behavior: 'instant' });
+
+    container.scrollTop = 1000;
+    scrollTo.mockClear();
+    const beyondLimit = renderedElement('limited-reveal-target', 1700, 1750);
+    expect(service.revealElement(beyondLimit, { scrollable: container, topOffset: 20 })).toEqual({
+      scrollable: container,
+      scrollTop: 1000,
+      moved: false,
+    });
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('uses the document scrolling element and viewport coordinates with default offsets', () => {
+    const service = TestBed.inject(ScrollService);
+    const root = document.documentElement;
+    const restoreRootHeight = overrideProperty(root, 'clientHeight', 500);
+    const restoreRootScrollHeight = overrideProperty(root, 'scrollHeight', 1500);
+    const restoreRootScrollTop = overrideProperty(root, 'scrollTop', 0);
+    const rootScrollTo = vi.fn(() => {
+      root.scrollTop = 680;
+    });
+    const restoreRootScrollTo = overrideProperty(root, 'scrollTo', rootScrollTo);
+    const restoreScrollingElement = overrideProperty(document, 'scrollingElement', root);
+
+    try {
+      const target = renderedElement('document-reveal-target', 700, 740);
+      expect(service.revealElement(target, { bottomOffset: 40 })).toEqual({
+        scrollable: root,
+        scrollTop: 680,
+        moved: true,
+      });
+      expect(rootScrollTo).toHaveBeenCalledWith({ top: 680, behavior: 'instant' });
+
+      restoreScrollingElement();
+      const restoreBodyScrollHeight = overrideProperty(document.body, 'scrollHeight', 2000);
+      const restoreBodyScrollTop = overrideProperty(document.body, 'scrollTop', 0);
+      const bodyScrollTo = vi.fn(() => {
+        document.body.scrollTop = 680;
+      });
+      const restoreBodyScrollTo = overrideProperty(document.body, 'scrollTo', bodyScrollTo);
+      const restoreBodyScrollingElement = overrideProperty(
+        document,
+        'scrollingElement',
+        document.body,
+      );
+      try {
+        const bodyTarget = renderedElement('body-reveal-target', 700, 740);
+        expect(service.revealElement(bodyTarget)).toEqual({
+          scrollable: document.body,
+          scrollTop: 680,
+          moved: true,
+        });
+        expect(bodyScrollTo).toHaveBeenCalledWith({ top: 680, behavior: 'instant' });
+      } finally {
+        restoreBodyScrollingElement();
+        restoreBodyScrollTo();
+        restoreBodyScrollTop();
+        restoreBodyScrollHeight();
+      }
+
+      const restoreNullScrollingElement = overrideProperty(document, 'scrollingElement', null);
+      try {
+        root.scrollTop = 0;
+        rootScrollTo.mockClear();
+        rootScrollTo.mockImplementation(() => {
+          root.scrollTop = 780;
+        });
+        const fallbackTarget = renderedElement('fallback-root-target', 800, 840);
+        expect(service.revealElement(fallbackTarget)).toEqual({
+          scrollable: root,
+          scrollTop: 780,
+          moved: true,
+        });
+        expect(rootScrollTo).toHaveBeenCalledWith({ top: 780, behavior: 'instant' });
+      } finally {
+        restoreNullScrollingElement();
+      }
+    } finally {
+      restoreScrollingElement();
+      restoreRootScrollTo();
+      restoreRootScrollTop();
+      restoreRootScrollHeight();
+      restoreRootHeight();
+    }
+  });
+
+  it('reports no movement when the browser does not reach the requested position', () => {
+    const service = TestBed.inject(ScrollService);
+    const container = element('unmoving-container', 100, 600);
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 500 });
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 2000 });
+    Object.defineProperty(container, 'scrollTop', {
+      configurable: true,
+      writable: true,
+      value: 200,
+    });
+    const scrollTo = vi.fn();
+    container.scrollTo = scrollTo;
+    const target = renderedElement('unmoving-target', 700, 740);
+
+    expect(service.revealElement(target, { scrollable: container, topOffset: 20 })).toEqual({
+      scrollable: container,
+      scrollTop: 200,
+      moved: false,
+    });
+    expect(scrollTo).toHaveBeenCalledWith({ top: 780, behavior: 'instant' });
+  });
+
+  it('rejects disconnected, foreign, hidden, and non-rendered targets and is SSR-safe', () => {
+    const service = TestBed.inject(ScrollService);
+    const disconnected = document.createElement('div');
+    const foreignDocument = document.implementation.createHTMLDocument();
+    const foreign = foreignDocument.createElement('div');
+    foreignDocument.body.append(foreign);
+    const noLayout = element('no-layout-reveal-target', 100);
+    const displayNone = renderedElement('display-none-reveal-target', 100);
+    displayNone.style.display = 'none';
+    const visibilityHidden = renderedElement('hidden-reveal-target', 100);
+    visibilityHidden.style.visibility = 'hidden';
+    const visibilityCollapse = renderedElement('collapsed-reveal-target', 100);
+    visibilityCollapse.style.visibility = 'collapse';
+
+    expect(service.revealElement(disconnected)).toBeUndefined();
+    expect(service.revealElement(foreign)).toBeUndefined();
+    expect(service.revealElement(noLayout)).toBeUndefined();
+    expect(service.revealElement(displayNone)).toBeUndefined();
+    expect(service.revealElement(visibilityHidden)).toBeUndefined();
+    expect(service.revealElement(visibilityCollapse)).toBeUndefined();
+
+    const restoreDefaultView = overrideProperty(document, 'defaultView', null);
+    try {
+      expect(service.revealElement(displayNone)).toBeUndefined();
+    } finally {
+      restoreDefaultView();
+    }
   });
   it.each([
     ['none', 120, 180, true],
@@ -867,6 +1106,110 @@ describe('route fragment', () => {
     ).toBe(false);
     expect(isLibraryNavigation(createNavigation('/a', { state: tag }, 'popstate'))).toBe(false);
     expect(isLibraryNavigation(createNavigation('/a', { info: tag }, 'popstate'))).toBe(true);
+  });
+
+  it('discards a pending spy signal write but preserves an intentional fragment write', () => {
+    const { fragment, routeFragment, router } = setupWriter();
+
+    fragment.setScrollSpy('discarded-spy');
+    fragment.discardPendingScrollSpyPublication();
+    TestBed.tick();
+    expect(fragment()).toBe('original');
+    expect(routeFragment.value).toBe('original');
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+    fragment.setIntentional('explicit-target');
+    fragment.discardPendingScrollSpyPublication();
+    TestBed.tick();
+    expect(router.createUrlTree).toHaveBeenCalledExactlyOnceWith(
+      [],
+      expect.objectContaining({ fragment: 'explicit-target' }),
+    );
+    expect(router.navigateByUrl).toHaveBeenCalledExactlyOnceWith(
+      'tree',
+      expect.objectContaining({ info: { __ngx_magic_scroll_origin: 'scroll-spy' } }),
+    );
+  });
+
+  it('discards a deferred spy signal before the blocked Router navigation completes', async () => {
+    const { fragment, router } = setupWriter();
+    router.currentNavigation.set(createNavigation(router.url));
+
+    fragment.setScrollSpy('deferred-spy');
+    TestBed.tick();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+    fragment.discardPendingScrollSpyPublication();
+    router.currentNavigation.set(null);
+    router.events.next(new NavigationCancel(1, router.url, 'navigation cancelled'));
+    await Promise.resolve();
+    TestBed.tick();
+
+    expect(fragment()).toBe('original');
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+  });
+
+  it('drops a deferred write when the Router fragment already matches before publication', async () => {
+    const { fragment, routeFragment, router } = setupWriter();
+    router.currentNavigation.set(createNavigation(router.url));
+
+    fragment.setScrollSpy('deferred-current');
+    TestBed.tick();
+    router.currentNavigation.set(null);
+    router.events.next(new NavigationCancel(1, router.url, 'navigation cancelled'));
+    routeFragment.next('deferred-current');
+    TestBed.tick();
+    await Promise.resolve();
+    TestBed.tick();
+
+    expect(fragment()).toBe('deferred-current');
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+  });
+
+  it('preserves a newer intentional value when discarding a deferred spy write', () => {
+    const { fragment, router } = setupWriter();
+    router.currentNavigation.set(createNavigation(router.url));
+
+    fragment.setScrollSpy('deferred-spy');
+    TestBed.tick();
+    fragment.setIntentional('explicit-value');
+    fragment.discardPendingScrollSpyPublication();
+    router.currentNavigation.set(null);
+    TestBed.tick();
+
+    expect(router.createUrlTree).toHaveBeenCalledExactlyOnceWith(
+      [],
+      expect.objectContaining({ fragment: 'explicit-value' }),
+    );
+    expect(router.navigateByUrl).toHaveBeenCalledExactlyOnceWith(
+      'tree',
+      expect.objectContaining({ info: { __ngx_magic_scroll_origin: 'scroll-spy' } }),
+    );
+  });
+
+  it('does not rewind a spy value that has become the current Router fragment', () => {
+    const { fragment, routeFragment, router } = setupWriter();
+    router.currentNavigation.set(createNavigation(router.url));
+
+    fragment.setScrollSpy('already-current');
+    TestBed.tick();
+    routeFragment.next('already-current');
+    fragment.discardPendingScrollSpyPublication();
+    TestBed.tick();
+
+    expect(fragment()).toBe('already-current');
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+  });
+
+  it('does not retract a spy write after the Router has accepted it', () => {
+    const { fragment, router } = setupWriter();
+
+    fragment.setScrollSpy('already-submitted');
+    TestBed.tick();
+    expect(router.navigateByUrl).toHaveBeenCalledOnce();
+
+    fragment.discardPendingScrollSpyPublication();
+    expect(router.navigateByUrl).toHaveBeenCalledOnce();
   });
 
   it('starts only one navigation when its own currentNavigation signal changes', async () => {

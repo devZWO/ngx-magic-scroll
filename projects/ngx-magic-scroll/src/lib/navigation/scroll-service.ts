@@ -27,6 +27,8 @@ export interface ScrollOptions {
    * Defaults to 20 pixels.
    */
   topOffset?: number;
+  /** Bottom offset defining the lower edge of the usable viewport. */
+  bottomOffset?: number;
   /**
    * Target anchor-relative pixel displacement relative to the top offset boundary.
    * Negative values position the element higher (scrolled into), positive values lower.
@@ -39,6 +41,12 @@ export interface ScrollOptions {
    * Defaults to `false`.
    */
   focus?: boolean;
+}
+
+interface RevealScrollResult {
+  readonly scrollable: HTMLElement;
+  readonly scrollTop: number;
+  readonly moved: boolean;
 }
 
 /**
@@ -133,5 +141,73 @@ export class ScrollService {
     });
 
     return true;
+  }
+
+  /**
+   * Reveals a rendered element without resolving or changing a route fragment.
+   *
+   * @returns The selected scroll container and its reached position, or undefined for an
+   * unrendered/foreign target. `moved` is true only when the container position changed.
+   */
+  revealElement(target: HTMLElement, options?: ScrollOptions): RevealScrollResult | undefined {
+    const view = this.document.defaultView;
+    if (!view || target.ownerDocument !== this.document || !target.isConnected) return undefined;
+    if (target.getClientRects().length === 0) return undefined;
+
+    const style = view.getComputedStyle(target);
+    if (
+      style.display === 'none' ||
+      style.visibility === 'hidden' ||
+      style.visibility === 'collapse'
+    ) {
+      return undefined;
+    }
+
+    const scrollable =
+      options?.scrollable ??
+      (this.document.scrollingElement as HTMLElement | null) ??
+      this.document.documentElement;
+    const isDocument =
+      scrollable === this.document.documentElement || scrollable === this.document.body;
+    const containerTop = isDocument ? 0 : scrollable.getBoundingClientRect().top;
+    const viewportHeight = isDocument
+      ? this.document.documentElement.clientHeight
+      : scrollable.clientHeight;
+    const viewportBottom = isDocument ? viewportHeight : scrollable.getBoundingClientRect().bottom;
+    const topBoundary = containerTop + (options?.topOffset ?? this.TOP_OFFSET);
+    const bottomBoundary = Math.max(
+      topBoundary,
+      viewportBottom - Math.max(0, options?.bottomOffset ?? 0),
+    );
+    const usableHeight = bottomBoundary - topBoundary;
+    const initialScrollTop = scrollable.scrollTop;
+    const result = (moved: boolean): RevealScrollResult => ({
+      scrollable,
+      scrollTop: scrollable.scrollTop,
+      moved,
+    });
+
+    if (usableHeight <= 0) return result(false);
+
+    const rect = target.getBoundingClientRect();
+    const targetHeight = rect.height > 0 ? rect.height : Math.max(0, rect.bottom - rect.top);
+    const fullyVisible = rect.top >= topBoundary - 1 && rect.bottom <= bottomBoundary + 1;
+    const fillsUsableArea =
+      targetHeight > usableHeight &&
+      rect.top <= topBoundary + 1 &&
+      rect.bottom >= bottomBoundary - 1;
+    if ((targetHeight <= usableHeight && fullyVisible) || fillsUsableArea) {
+      return result(false);
+    }
+
+    const maxScrollTop = Math.max(0, scrollable.scrollHeight - viewportHeight);
+    const targetScrollTop = Math.min(
+      Math.max(initialScrollTop + rect.top - topBoundary, 0),
+      maxScrollTop,
+    );
+    if (Math.abs(targetScrollTop - initialScrollTop) < 1) return result(false);
+
+    scrollable.scrollTo({ top: targetScrollTop, behavior: 'instant' });
+    return result(scrollable.scrollTop !== initialScrollTop);
   }
 }

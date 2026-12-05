@@ -22,6 +22,18 @@ restoration in Chromium, Firefox and WebKit.
 
 Scroll-spy fragment writes yield to in-flight Router navigations, so scrolling cannot supersede a pending guard, resolver or lazy route load.
 
+## Synchronous reveal
+
+Available since `1.5.0`.
+
+`scrollTo()` remains the API for deliberate fragment-synchronized anchor navigation. Use
+`MagicScrollDirective.reveal()` when the application needs to make an already rendered fallback or
+ID-less control visible without replacing the requested fragment, query parameters, history entry or
+restoration status. The operation uses the owning region's measured header and offsets and never
+takes focus; see the [anchor navigation recipe](docs/src/content/docs/recipes/scroll-to-anchor.md).
+Try the [Reveal demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/reveal) to compare the
+unavailable-project fallback with visible and header-hidden inspector returns.
+
 In responsive row-based grids, resizing keeps the same card and its achievable distance from the reading line. Sorting can leave a continuous document in place or explicitly reset only an independent list with `resetToStartAfter()`. See the [responsive grid recipe](docs/src/content/docs/recipes/responsive-grid.md) or [try both layouts](https://devzwo.github.io/ngx-magic-scroll/demo/#/responsive-grid).
 
 ## Workspace

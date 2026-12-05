@@ -10,7 +10,13 @@ export const GET: APIRoute = () => {
 
 - [Agent Guide](/ngx-magic-scroll/ai/usage.md): Concise integration rules, recipes decision guide, and upgrade instructions.
 - [Getting Started](/ngx-magic-scroll/getting-started.md): Installation, quick start, and basic setup.
-- [Changelog](/ngx-magic-scroll/CHANGELOG.md): Release notes, including what to verify when upgrading from 1.2.0 to 1.3.0; no code changes are required for that upgrade.
+- [Changelog](/ngx-magic-scroll/CHANGELOG.md): Latest release is v${packageJson.version}; includes the \`MagicScrollDirective.reveal()\` API and upgrade guidance from 1.4.0.
+
+## Reveal Rendered Content without Navigation (v1.5.0+)
+
+- Use \`scroll.reveal(target)\` for an application-selected, already rendered target that must not replace the current fragment or history entry. It scrolls instantly inside the owning region and does not wait for data, move focus, or change restoration status.
+- For an asynchronous missing-target fallback, recheck the pending destination and revision after render. For a return-to-control flow, validate the history-entry identity and matching restored destination/revision, then focus the control separately.
+- [Reveal recipe section](/ngx-magic-scroll/recipes/scroll-to-anchor.md#reveal-an-application-selected-fallback): Type-checked fallback and return examples.
 
 ## Sorting and Responsive Grids (v1.3.0+)
 
@@ -32,7 +38,7 @@ export const GET: APIRoute = () => {
 
 ## Recipes
 
-- [Scroll to Anchor](/ngx-magic-scroll/recipes/scroll-to-anchor.md): Programmatic scrolling with focus management.
+- [Scroll to Anchor](/ngx-magic-scroll/recipes/scroll-to-anchor.md): Programmatic scrolling with focus management and a \`reveal()\` fallback example.
 - [Return to List](/ngx-magic-scroll/recipes/return-to-list.md): Restoring scroll state when returning to paginated or dynamic views.
 - [rxResource Integration](/ngx-magic-scroll/recipes/rx-resource.md): Binding Angular 22 experimental rxResource.
 - [NgRx Signal Store](/ngx-magic-scroll/recipes/ngrx-signal-store.md): Integration with @ngrx/signals state.
@@ -43,7 +49,7 @@ export const GET: APIRoute = () => {
 
 ## API Reference
 
-- [MagicScrollDirective](/ngx-magic-scroll/api/classes/magicscrolldirective.md): Main scroll directive facade.
+- [MagicScrollDirective](/ngx-magic-scroll/api/classes/magicscrolldirective.md): Main scroll directive facade, including \`scrollTo()\` and \`reveal()\`.
 - [ScrollAnchorDirective](/ngx-magic-scroll/api/classes/scrollanchordirective.md): Explicit anchor directive.
 - [provideMagicScroll](/ngx-magic-scroll/api/functions/providemagicscroll.md): Root and region configuration provider.
 - [MagicScrollOptions](/ngx-magic-scroll/api/interfaces/magicscrolloptions.md): Configuration options contract.

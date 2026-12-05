@@ -1,5 +1,16 @@
 # Changelog
 
+## Release v1.5.0 (2026-12-05)
+
+### Features
+
+- Add `MagicScrollDirective.reveal(target)` to synchronously expose an already rendered target in its owning region without changing the URL fragment, history entry, focus, or restoration status. It accepts eligible anchor strings and descendant `HTMLElement` targets, including ID-less controls.
+- Add a [fallback reveal recipe](recipes/scroll-to-anchor.md#reveal-an-application-selected-fallback) and an [interactive reveal demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/reveal) for asynchronous missing-target and return flows.
+
+### Upgrading from 1.4.0
+
+No code changes are required. The new API is available from `1.5.0`; existing `scrollTo()` calls retain their behavior. `reveal()` does not wait for data or rendering, move focus, update the URL, or change restoration status. Recheck the relevant destination and restoration revision after rendering asynchronous fallbacks, and validate the history-entry identity and restored revision before a return-to-control flow. See the [reveal recipe](recipes/scroll-to-anchor.md#reveal-an-application-selected-fallback) for type-checked examples.
+
 ## Release v1.4.0 (2026-12-04)
 
 ### Features

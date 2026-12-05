@@ -9,6 +9,7 @@ This guide provides compact, high-density reference instructions for AI agents a
 
 - **Package**: `@devzwo/ngx-magic-scroll`
 - **Framework Support**: Angular `^22.2.0`, RxJS `^7.8.0`
+- **Versioned APIs**: `MagicScrollDirective.reveal()` is available from `1.5.0`; verify the installed package version before using it.
 - **Prerequisites**: Angular Router enabled (`provideRouter(...)` in `app.config.ts`) for fragment synchronization and history restoration.
 - **Conventions**: Angular standalone components (do not set `standalone: true` in `@Component`), signal inputs/outputs, and native control flow (`@if`, `@for`).
 
@@ -63,6 +64,7 @@ Select the appropriate recipe and configuration based on application requirement
 | **Dynamic Reflow / Accordion**         | [Position Preservation](../../concepts/position-preservation/)                                          | `provideMagicScroll({ preserveOnLayoutChange: true })`                                                     |
 | **Continuous Document / Passive Sort** | [Responsive Grid](../../recipes/responsive-grid/)                                                       | Region options: `restoreOnDataChange: false`, `preserveOnLayoutChange: false`; do not call a scroll method |
 | **Independent List / Sort Reset**      | [Responsive Grid](../../recipes/responsive-grid/)                                                       | Since `1.3.0`: `scroll.resetToStartAfter(update)` only from the user action that requests the reset        |
+| **Fallback / Return without Navigation** | [Reveal an application-selected fallback](../../recipes/scroll-to-anchor/#reveal-an-application-selected-fallback) | Since `1.5.0`: `scroll.reveal(target)` for rendered content; preserves URL, focus, and restoration         |
 
 ## Core Integration Rules & Common Pitfalls
 
@@ -98,11 +100,18 @@ For either sorting flow, set `restoreOnDataChange: false` and `preserveOnLayoutC
 
 See the [content-update guide](../../concepts/responsive-reading-position/) for the behavior of each option and the [type-checked responsive grid recipe](../../recipes/responsive-grid/) for both integrations.
 
+### 6. Reveal an already rendered target (`1.5.0+`)
+
+- **Choose the API**: Use `scrollTo()` for user-requested anchor navigation that should update the fragment. Use `reveal()` for an application-selected fallback or return target that must not replace the current destination.
+- **Scope and timing**: A string uses the region's eligible anchors and may start with `#`; an `HTMLElement` may be an ID-less descendant, but its nearest `[magicScroll]` host must be the directive receiving the call. The target must already be rendered; `reveal()` does not wait for `scrollSource` readiness or rendering.
+- **Result and side effects**: It scrolls instantly using the owning region's offsets and returns `true` only when the container moves. It returns `false` for a visible, scroll-limited, invalid, missing, detached, unrendered, or foreign-region target. It does not focus the target, update the URL/history, or change `restorationStatus()`; focus the control yourself with `focus({ preventScroll: true })` when needed.
+- **Asynchronous safety**: For a missing deep-link target, capture its pending destination and revision and recheck both after the fallback renders. For a return flow, validate the original history-entry identity and matching `restored` destination/revision before focusing and revealing the control. See the [type-checked reveal recipe](../../recipes/scroll-to-anchor/#reveal-an-application-selected-fallback).
+
 ## Upgrade & Migration Workflow
 
 When updating `@devzwo/ngx-magic-scroll` in an existing project:
 
 1. **Verify Installed Version**: Check the resolved version of `@devzwo/ngx-magic-scroll` in the lockfile or installed package. Do not generate calls to APIs that version does not expose.
-2. **Review Changelog**: Check the [Changelog](../../CHANGELOG.md) for version-specific notes. Upgrading from `1.2.0` to `1.3.0` requires no code changes, but verify responsive anchor selection and test Back/Forward before removing any custom history workaround.
+2. **Review Changelog**: Check the [Changelog](../../CHANGELOG.md) for version-specific notes. Upgrading from `1.4.0` to `1.5.0` requires no code changes; use `reveal()` only when the installed version is `1.5.0` or later.
 3. **Check Older Migration Guides When Applicable**: For example, consult the [v1.0 to v1.1 guide](../../migrations/v1.0-to-v1.1.md) only when the upgrade crosses that version boundary.
 4. **Run Project Validation**: Verify template compilation and unit tests with `ng build` / `pnpm test`.
