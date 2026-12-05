@@ -1328,6 +1328,87 @@ it.each(['before', 'after', 'on the left before'])(
   },
 );
 
+it.each([
+  { clientY: 145, finalTop: 100, releaseFirst: false },
+  { clientY: 575, finalTop: 200, releaseFirst: true },
+])(
+  'publishes a stationary scrollbar track click at $clientY',
+  ({ clientY, finalTop, releaseFirst }) => {
+    vi.useFakeTimers();
+    const { host, container, region, render, router } = setup('original');
+    host.source.set([]);
+    host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+    mockScrollbar(container);
+    region.querySelector<HTMLElement>('#item-1')!.getBoundingClientRect = () =>
+      rect(220 - container.scrollTop);
+    region.querySelector<HTMLElement>('#item-2')!.getBoundingClientRect = () =>
+      rect(320 - container.scrollTop);
+    render();
+
+    container.scrollTop = 150;
+    expect(host.scroll().reveal('#item-1')).toBe(true);
+    pressScrollbar(container, { clientY });
+    const release = () =>
+      window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientY }));
+    if (releaseFirst) {
+      release();
+      container.dispatchEvent(new Event('scroll')); // Queued reveal position, unchanged since pointerdown.
+      vi.advanceTimersByTime(50);
+      TestBed.tick();
+      expect(router.navigateByUrl).not.toHaveBeenCalled();
+    }
+    container.scrollTop = finalTop;
+    container.dispatchEvent(new Event('scroll'));
+    container.dispatchEvent(new Event('scrollend'));
+    if (!releaseFirst) release();
+    vi.advanceTimersByTime(50);
+    TestBed.tick();
+    expect(router.navigateByUrl).toHaveBeenCalledOnce();
+    expect(router.createUrlTree).toHaveBeenCalledWith(
+      [],
+      expect.objectContaining({ fragment: releaseFirst ? 'item-2' : 'item-1' }),
+    );
+  },
+);
+
+it.each([
+  { clientY: 575, correction: 0, height: 'auto', minHeight: '0px' },
+  { clientY: 512, correction: 2, height: 'auto', minHeight: '0px' },
+  { clientY: 575, correction: 2, height: '480px', minHeight: '0px' },
+  { clientY: 575, correction: 2, height: 'auto', minHeight: '480px' },
+])(
+  'keeps reveal quiet for an unchanged position or ambiguous scrollbar click ($clientY, $height, $minHeight)',
+  ({ clientY, correction, height, minHeight }) => {
+    vi.useFakeTimers();
+    const { host, container, render, router } = setup('original');
+    host.source.set([]);
+    host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+    mockScrollbar(container);
+    render();
+    const thumb = document.createElement('div').style;
+    thumb.height = height;
+    thumb.minHeight = minHeight;
+    const getComputedStyle = window.getComputedStyle;
+    vi.stubGlobal('CSS', {
+      supports: (feature: string) => feature === 'selector(::-webkit-scrollbar-thumb)',
+    });
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) =>
+      pseudo === '::-webkit-scrollbar-thumb' ? thumb : getComputedStyle(element, pseudo),
+    );
+
+    container.scrollTop = 150;
+    expect(host.scroll().reveal('#item-1')).toBe(true);
+    pressScrollbar(container, { clientY });
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientY }));
+    container.scrollTop += correction;
+    container.dispatchEvent(new Event('scroll'));
+    container.dispatchEvent(new Event('scrollend'));
+    vi.advanceTimersByTime(50);
+    TestBed.tick();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+  },
+);
+
 it.each([false, true])(
   'does not publish while a scrollbar thumb stays stationary (early scrollend: %s)',
   (earlyEnd) => {
@@ -1476,20 +1557,26 @@ it.each(['pointerup', 'pointercancel', 'blur'])(
   },
 );
 
-it.each([false, true])(
-  'does not let an old reveal event replace a newer navigation (scrollbar held: %s)',
-  (held) => {
+it.each(['none', 'thumb', 'track held', 'track released'])(
+  'does not let an old reveal event replace a newer navigation (scrollbar press: %s)',
+  (press) => {
     vi.useFakeTimers();
     const { host, container, render, routeFragment, router } = setup('original');
     host.source.set([]);
     host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
     render();
     const directive = host.scroll();
-    if (held) {
-      mockScrollbar(container);
+    if (press !== 'none') mockScrollbar(container);
+    if (press === 'thumb') {
       pressScrollbar(container);
     }
     expect(directive.reveal('#item-1')).toBe(true);
+    if (press === 'track held' || press === 'track released') {
+      pressScrollbar(container, { clientY: 575 });
+    }
+    if (press === 'track released') {
+      window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientY: 575 }));
+    }
 
     const url = '/test?query=2';
     router.setNavigation({}, 'imperative', 1);
@@ -1503,7 +1590,10 @@ it.each([false, true])(
     expect(newStatus).toEqual({ state: 'idle', revision: 1 });
 
     container.scrollTop = 2;
-    if (held) window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientY: 225 }));
+    if (press === 'thumb' || press === 'track held') {
+      const clientY = press === 'track held' ? 575 : 225;
+      window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientY }));
+    }
     container.dispatchEvent(new Event('scroll'));
     container.dispatchEvent(new Event('scrollend'));
     vi.advanceTimersByTime(50);

@@ -284,7 +284,7 @@ export class MagicScrollDirective {
     readonly scrollable: HTMLElement;
     scrollTop: number;
     settling: boolean;
-    scrollbarHeld: boolean;
+    scrollbar?: 'held' | 'track' | 'released';
     endedWhilePressed?: boolean;
   };
   private scrollbarPress?: { readonly pointerId: number; readonly clientY: number };
@@ -810,7 +810,7 @@ export class MagicScrollDirective {
       scrollable: result.scrollable,
       scrollTop: result.scrollTop,
       settling,
-      scrollbarHeld: settling && this.scrollbarPress !== undefined,
+      scrollbar: settling && this.scrollbarPress ? 'held' : undefined,
     };
     if (!result.moved && wasSmoothNavigating) {
       result.scrollable.scrollTo({ top: result.scrollTop, behavior: 'instant' });
@@ -1377,6 +1377,8 @@ export class MagicScrollDirective {
     const view = this.document.defaultView;
     if (!view) return;
 
+    let trackY: number;
+    let gutterWidth: number;
     if (target === this.document) {
       const root = this.document.documentElement;
       if (
@@ -1389,6 +1391,8 @@ export class MagicScrollDirective {
       ) {
         return;
       }
+      trackY = event.clientY;
+      gutterWidth = view.innerWidth - root.clientWidth;
     } else {
       if (!(target instanceof HTMLElement) || event.target !== target) return;
       if (target.scrollHeight <= target.clientHeight) return;
@@ -1407,36 +1411,76 @@ export class MagicScrollDirective {
         leftGutter !== (style.direction === 'rtl')
       )
         return;
+      trackY = y - target.clientTop;
+      gutterWidth = leftGutter
+        ? target.clientLeft - left
+        : right - target.clientLeft - target.clientWidth;
     }
 
     this.scrollbarPress = { pointerId: event.pointerId, clientY: event.clientY };
     const reveal = this.revealScroll;
     if (reveal?.settling) {
-      reveal.scrollbarHeld = true;
       reveal.endedWhilePressed = false;
       reveal.scrollTop = reveal.scrollable.scrollTop;
+      reveal.scrollbar = this.isScrollbarTrackPress(
+        view,
+        reveal.scrollable,
+        reveal.scrollTop,
+        trackY,
+        gutterWidth,
+      )
+        ? 'track'
+        : 'held';
     }
   };
+
+  private isScrollbarTrackPress(
+    view: Window & typeof globalThis,
+    scrollable: HTMLElement,
+    scrollTop: number,
+    trackY: number,
+    gutterWidth: number,
+  ): boolean {
+    // Custom vertical sizing can make the actual thumb larger than a native estimate.
+    if (view.CSS?.supports('selector(::-webkit-scrollbar-thumb)')) {
+      const { height, minHeight } = view.getComputedStyle(scrollable, '::-webkit-scrollbar-thumb');
+      if (height !== 'auto' || !['auto', '0px'].includes(minHeight)) return false;
+    }
+
+    // Native scrollbar parts aren't DOM targets. Estimate the thumb from the scroll ratio,
+    // allowing for a minimum thumb size and inset track buttons on classic scrollbars.
+    const { clientHeight, scrollHeight } = scrollable;
+    const thumbHeight = Math.min(
+      clientHeight,
+      Math.max((clientHeight * clientHeight) / scrollHeight, 2 * gutterWidth),
+    );
+    const progress = Math.max(0, Math.min(1, scrollTop / (scrollHeight - clientHeight)));
+    const thumbTop = (clientHeight - thumbHeight) * progress;
+    return trackY < thumbTop - gutterWidth || trackY > thumbTop + thumbHeight + gutterWidth;
+  }
 
   private readonly onScrollbarPointerEnd = (event: PointerEvent) => {
     const press = this.scrollbarPress;
     if (!press || event.pointerId !== press.pointerId) return;
-    this.finishScrollbarPress(event.type === 'pointerup' && event.clientY !== press.clientY);
+    this.finishScrollbarPress(
+      event.type === 'pointerup' &&
+        (event.clientY !== press.clientY || this.revealScroll?.scrollbar === 'track'),
+    );
   };
 
   private readonly clearScrollbarPointer = () => {
     this.finishScrollbarPress(false);
   };
 
-  private finishScrollbarPress(dragged: boolean): void {
+  private finishScrollbarPress(userScroll: boolean): void {
+    if (!this.scrollbarPress) return;
     this.scrollbarPress = undefined;
     const reveal = this.revealScroll;
-    if (!reveal?.scrollbarHeld) return;
-    reveal.scrollbarHeld = false;
-    if (dragged) {
-      // Chromium delivers native thumb movement as scroll events without pointermove.
-      // Revisit the final position now that pointerup confirms a vertical drag.
-      reveal.settling = false;
+    if (!reveal?.scrollbar) return;
+    reveal.scrollbar = userScroll ? 'released' : undefined;
+    if (userScroll) {
+      // A native drag or track click may already have scrolled without a pointermove.
+      // Let navigation revoke this release until a scroll actually changes the baseline.
       this.onScroll();
     } else if (reveal.endedWhilePressed) {
       this.settleRevealScroll();
@@ -1518,8 +1562,8 @@ export class MagicScrollDirective {
 
   private readonly onRevealScrollEnd = () => {
     const reveal = this.revealScroll;
-    if (reveal?.scrollbarHeld) {
-      // An instant reveal can emit scrollend while the native thumb is still held.
+    if (reveal?.scrollbar && reveal.scrollbar !== 'released') {
+      // An instant reveal can emit scrollend while the scrollbar is still pressed.
       reveal.endedWhilePressed = true;
       return;
     }
@@ -1532,13 +1576,13 @@ export class MagicScrollDirective {
     // A notification can still be queued at handoff; require movement from this position.
     reveal.scrollTop = reveal.scrollable.scrollTop;
     reveal.settling = false;
-    reveal.scrollbarHeld = false;
+    reveal.scrollbar = undefined;
   }
 
   private prepareRevealForNavigation(): void {
     // The old reveal's scroll event can still be queued even after navigation finishes.
     if (this.revealScroll?.settling) {
-      this.revealScroll.scrollbarHeld = false;
+      this.revealScroll.scrollbar = undefined;
     } else {
       this.revealScroll = undefined;
     }
@@ -1554,7 +1598,12 @@ export class MagicScrollDirective {
     const reveal = this.revealScroll;
     if (reveal) {
       // The browser can coalesce position changes before delivering the correction's scroll events.
-      if (reveal.settling || reveal.scrollable.scrollTop === reveal.scrollTop) return;
+      if (
+        (reveal.settling && reveal.scrollbar !== 'released') ||
+        reveal.scrollable.scrollTop === reveal.scrollTop
+      ) {
+        return;
+      }
       this.revealScroll = undefined;
     }
     if (!this.isSmoothNavigating) {

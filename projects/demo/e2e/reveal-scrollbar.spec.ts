@@ -54,3 +54,44 @@ test('a thumb held during reveal keeps the URL until the user drags it', async (
   expect(await page.evaluate(() => window.scrollY)).not.toBe(heldTop);
   await expect(page).toHaveURL(/keep=yes#project-(highlights|1|2)$/);
 });
+
+test('a stationary track click publishes its new anchor while reveal is settling', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'Uses a classic Chromium scrollbar in headless mode.');
+  await page.goto('/#/reveal?journey=missing&keep=yes#projekt-99');
+  await expect(page.getByLabel('Restoration state')).toHaveText('pending');
+  await page.addStyleTag({
+    content:
+      'html::-webkit-scrollbar { width: 20px } html::-webkit-scrollbar-thumb { background: #888 }',
+  });
+  const { x, width } = await page.evaluate(() => {
+    // Keep reveal settling across the Playwright round trip, but deliver the track's own scrollend.
+    window.addEventListener(
+      'scrollend',
+      (event) => {
+        event.stopImmediatePropagation();
+        document.documentElement.dataset['revealScrollEnded'] = 'true';
+      },
+      { capture: true, once: true },
+    );
+    return {
+      x: (document.documentElement.clientWidth + window.innerWidth) / 2,
+      width: window.innerWidth,
+    };
+  });
+  expect(x).toBeLessThan(width);
+  const originalUrl = page.url();
+  await page.getByRole('button', { name: 'Finish project lookup' }).evaluate((button) => {
+    if (button instanceof HTMLButtonElement) button.click();
+  });
+  await expect(page.locator('html')).toHaveAttribute('data-reveal-scroll-ended', 'true');
+  await expect(page.getByLabel('Reveal result')).toContainText('Project Highlights are shown');
+  await expect(page).toHaveURL(originalUrl);
+  const revealedTop = await page.evaluate(() => window.scrollY);
+
+  await page.mouse.click(x, 100);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThan(revealedTop);
+  await expect(page).toHaveURL(/\?journey=missing&keep=yes#(skills|other|project-[\w-]+)$/);
+});
