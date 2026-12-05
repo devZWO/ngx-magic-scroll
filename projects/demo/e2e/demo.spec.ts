@@ -174,13 +174,7 @@ test('document options apply smooth scrolling, offsets, visibility rules and anc
   );
   await page.getByLabel('Only consider chapter anchors').uncheck();
   await page.getByLabel('Scroll-spy delay').selectOption('0');
-  await page.locator('#zwischen-kapitel-4').evaluate((el) => {
-    const viewport = document.querySelector<HTMLElement>('.viewport')!;
-    viewport.scrollBy({
-      top: el.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 20,
-      behavior: 'instant',
-    });
-  });
+  await placeAnchor(page, '#zwischen-kapitel-4', '.viewport', 20);
   await expect(page).toHaveURL(/#zwischen-kapitel-4$/);
 });
 test('navigation options survive back navigation and restore asynchronously with smooth behavior and offset', async ({

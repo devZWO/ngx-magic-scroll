@@ -99,13 +99,15 @@ export class NearestAnchorProvider {
       !scrollable ||
       scrollable === this.document.documentElement ||
       scrollable === this.document.body;
-    const containerRect = isDocument ? undefined : scrollable?.getBoundingClientRect();
-    const scrollportTop = containerRect ? containerRect.top + (scrollable?.clientTop ?? 0) : 0;
+    const scrollport =
+      !isDocument && scrollable
+        ? { element: scrollable, rect: scrollable.getBoundingClientRect() }
+        : undefined;
+    const scrollportTop = scrollport ? scrollport.rect.top + scrollport.element.clientTop : 0;
     const topBoundary = scrollportTop + offset;
-    const viewportBottom =
-      (containerRect ? scrollportTop + (scrollable?.clientHeight ?? 0) : undefined) ??
-      this.document.defaultView?.innerHeight ??
-      this.document.documentElement.clientHeight;
+    const viewportBottom = scrollport
+      ? scrollportTop + scrollport.element.clientHeight
+      : (this.document.defaultView?.innerHeight ?? this.document.documentElement.clientHeight);
     const bottomBoundary = Math.max(
       topBoundary,
       viewportBottom - Math.max(0, options?.bottomOffset ?? 0),
