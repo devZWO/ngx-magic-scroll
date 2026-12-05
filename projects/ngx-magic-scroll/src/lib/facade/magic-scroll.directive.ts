@@ -80,6 +80,19 @@ const SCROLL_KEYS = new Set([
   'Space',
 ]);
 
+const OVERLAY_SCROLLBAR_EDGE_SIZE = 16;
+
+function isAtOverlayScrollbarEdge(
+  position: number,
+  start: number,
+  end: number,
+  direction: string,
+): boolean {
+  const edgeStart = direction === 'rtl' ? start : end - OVERLAY_SCROLLBAR_EDGE_SIZE;
+  const edgeEnd = direction === 'rtl' ? start + OVERLAY_SCROLLBAR_EDGE_SIZE : end;
+  return position >= edgeStart && position < edgeEnd;
+}
+
 /**
  * Determines whether an element is naturally focusable by default or possesses an explicit tabindex.
  */
@@ -280,7 +293,14 @@ export class MagicScrollDirective {
   private readonly pendingReset = signal<{ committed: boolean } | null>(null);
 
   private readonly target = signal<HTMLElement | Document | undefined>(undefined);
-  private revealScrollPosition?: { readonly target: EventTarget; readonly scrollTop: number };
+  private revealScroll?: {
+    readonly scrollable: HTMLElement;
+    scrollTop: number;
+    settling: boolean;
+    scrollbar?: 'held' | 'track' | 'released';
+    endedWhilePressed?: boolean;
+  };
+  private scrollbarPress?: { readonly pointerId: number; readonly clientY: number };
   private timer?: ReturnType<typeof setTimeout>;
   /** Active DOM mutation observer used to retry pending scroll destinations once target anchor elements are inserted. */
   private retryObserver?: MutationObserver;
@@ -375,7 +395,6 @@ export class MagicScrollDirective {
     });
     destroyRef.onDestroy(() => {
       this.pendingReset.set(null);
-      this.revealScrollPosition = undefined;
       this.detachListeners();
       this.document.defaultView?.removeEventListener('resize', this.onResize);
       this.discardPendingPublication();
@@ -537,6 +556,7 @@ export class MagicScrollDirective {
           this.scrollable() ?? this.document.scrollingElement ?? this.document.documentElement;
         // An anchor may sit below padding or a header. Reset the scroll offset itself and let
         // the normal spy choose a visible anchor, including when no scroll event will be emitted.
+        this.revealScroll = undefined;
         scrollable.scrollTo({ top: 0, behavior: 'instant' });
         this.onScroll();
       });
@@ -671,7 +691,7 @@ export class MagicScrollDirective {
   private prepareRouteDestination(target: string | null): void {
     this.passiveReorder.set(false);
     this.discardPendingPublication();
-    this.revealScrollPosition = undefined;
+    this.prepareRevealForNavigation();
     this.stickyDestination = null;
     this.cancelScheduledFocus();
     this.cancelLayoutPreservation();
@@ -798,7 +818,13 @@ export class MagicScrollDirective {
     this.refreshTarget();
     this.cancelLayoutPreservation();
     const wasSmoothNavigating = this.isSmoothNavigating;
-    this.revealScrollPosition = { target: this.target()!, scrollTop: result.scrollTop };
+    const settling = result.moved || this.revealScroll?.settling === true;
+    this.revealScroll = {
+      scrollable: result.scrollable,
+      scrollTop: result.scrollTop,
+      settling,
+      scrollbar: settling && this.scrollbarPress ? 'held' : undefined,
+    };
     if (!result.moved && wasSmoothNavigating) {
       result.scrollable.scrollTo({ top: result.scrollTop, behavior: 'instant' });
     }
@@ -831,7 +857,7 @@ export class MagicScrollDirective {
    */
   scrollTo(anchor: string, options: MagicScrollToOptions = {}): boolean {
     this.refreshTarget();
-    this.revealScrollPosition = undefined;
+    this.prepareRevealForNavigation();
     this.cancelScheduledFocus();
     this.discardPendingPublication();
     const clean = anchor.replace(/^#/, '');
@@ -1227,9 +1253,6 @@ export class MagicScrollDirective {
   private refreshTarget(): void {
     const target = this.scrollable() ?? this.document;
     if (target !== this.target()) {
-      if (this.revealScrollPosition?.target === this.target()) {
-        this.revealScrollPosition = undefined;
-      }
       this.detachListeners();
       this.target.set(target);
       this.attachListeners(target);
@@ -1241,11 +1264,17 @@ export class MagicScrollDirective {
    */
   private attachListeners(target: EventTarget): void {
     target.addEventListener('scroll', this.onScroll);
+    target.addEventListener('scrollend', this.onRevealScrollEnd);
+    target.addEventListener('pointerdown', this.onScrollbarPointerDown, true);
     target.addEventListener('wheel', this.onUserIntent, { passive: true });
     target.addEventListener('touchstart', this.onUserIntent, { passive: true });
     target.addEventListener('touchmove', this.onUserIntent, { passive: true });
     target.addEventListener('keydown', this.onKeyDown);
     this.document.addEventListener('keydown', this.onKeyDown);
+    const view = this.document.defaultView;
+    view?.addEventListener('pointerup', this.onScrollbarPointerEnd, true);
+    view?.addEventListener('pointercancel', this.onScrollbarPointerEnd, true);
+    view?.addEventListener('blur', this.clearScrollbarPointer);
   }
 
   /**
@@ -1333,16 +1362,173 @@ export class MagicScrollDirective {
    * Detaches all registered event listeners to ensure clean teardown without memory leaks.
    */
   private detachListeners(): void {
+    this.revealScroll = undefined;
+    this.clearScrollbarPointer();
     const target = this.target();
     if (!target) return;
     this.cancelScheduledFocus();
     this.cancelSmoothNavigation();
     target.removeEventListener('scroll', this.onScroll);
+    target.removeEventListener('scrollend', this.onRevealScrollEnd);
+    target.removeEventListener('pointerdown', this.onScrollbarPointerDown, true);
     target.removeEventListener('wheel', this.onUserIntent);
     target.removeEventListener('touchstart', this.onUserIntent);
     target.removeEventListener('touchmove', this.onUserIntent);
     target.removeEventListener('keydown', this.onKeyDown);
     this.document.removeEventListener('keydown', this.onKeyDown);
+    const view = this.document.defaultView;
+    view?.removeEventListener('pointerup', this.onScrollbarPointerEnd, true);
+    view?.removeEventListener('pointercancel', this.onScrollbarPointerEnd, true);
+    view?.removeEventListener('blur', this.clearScrollbarPointer);
+  }
+
+  private readonly onScrollbarPointerDown = (event: Event) => {
+    if (!(event instanceof PointerEvent) || event.pointerType !== 'mouse' || event.button !== 0)
+      return;
+
+    const target = this.target();
+    const view = this.document.defaultView;
+    if (!view) return;
+
+    let trackY: number;
+    let trackInset: number;
+    let scrollbarWidth: number;
+    if (target === this.document) {
+      const root = this.document.documentElement;
+      const overlayScrollbar = root.clientWidth === view.innerWidth;
+      const gutterWidth = view.innerWidth - root.clientWidth;
+      const direction = view.getComputedStyle(root).direction;
+      const overlayEdge =
+        overlayScrollbar && isAtOverlayScrollbarEdge(event.clientX, 0, view.innerWidth, direction);
+      if (
+        event.target !== root ||
+        root.scrollHeight <= root.clientHeight ||
+        (overlayScrollbar
+          ? !overlayEdge
+          : event.clientX < root.clientWidth || event.clientX >= view.innerWidth) ||
+        event.clientY < 0 ||
+        event.clientY >= root.clientHeight
+      ) {
+        return;
+      }
+      trackY = event.clientY;
+      trackInset = gutterWidth;
+      scrollbarWidth = overlayScrollbar ? OVERLAY_SCROLLBAR_EDGE_SIZE : gutterWidth;
+    } else {
+      if (!(target instanceof HTMLElement) || event.target !== target) return;
+      if (target.scrollHeight <= target.clientHeight) return;
+      const bounds = target.getBoundingClientRect();
+      const x = ((event.clientX - bounds.left) * target.offsetWidth) / bounds.width;
+      const y = ((event.clientY - bounds.top) * target.offsetHeight) / bounds.height;
+      if (y < target.clientTop || y >= target.clientTop + target.clientHeight) return;
+      const style = view.getComputedStyle(target);
+      const left = Number.parseFloat(style.borderLeftWidth) || 0;
+      const right = target.offsetWidth - (Number.parseFloat(style.borderRightWidth) || 0);
+      const leftGutter = x >= left && x < target.clientLeft;
+      const rightGutter = x >= target.clientLeft + target.clientWidth && x < right;
+      const overlayScrollbar =
+        !leftGutter &&
+        !rightGutter &&
+        isAtOverlayScrollbarEdge(
+          x,
+          target.clientLeft,
+          target.clientLeft + target.clientWidth,
+          style.direction,
+        );
+      if (!leftGutter && !rightGutter && !overlayScrollbar) return;
+      if (
+        (leftGutter || rightGutter) &&
+        style.getPropertyValue('scrollbar-gutter').includes('both-edges') &&
+        leftGutter !== (style.direction === 'rtl')
+      )
+        return;
+      trackY = y - target.clientTop;
+      trackInset = leftGutter
+        ? target.clientLeft - left
+        : rightGutter
+          ? right - target.clientLeft - target.clientWidth
+          : 0;
+      scrollbarWidth = overlayScrollbar ? OVERLAY_SCROLLBAR_EDGE_SIZE : trackInset;
+    }
+
+    this.scrollbarPress = { pointerId: event.pointerId, clientY: event.clientY };
+    const reveal = this.revealScroll;
+    if (reveal?.settling) {
+      reveal.endedWhilePressed = false;
+      reveal.scrollTop = reveal.scrollable.scrollTop;
+      reveal.scrollbar = this.isScrollbarTrackPress(
+        view,
+        reveal.scrollable,
+        reveal.scrollTop,
+        trackY,
+        trackInset,
+        scrollbarWidth,
+      )
+        ? 'track'
+        : 'held';
+    }
+  };
+
+  private isScrollbarTrackPress(
+    view: Window & typeof globalThis,
+    scrollable: HTMLElement,
+    scrollTop: number,
+    trackY: number,
+    trackInset: number,
+    scrollbarWidth: number,
+  ): boolean {
+    let customThumbHeight = 0;
+    if (view.CSS?.supports('selector(::-webkit-scrollbar-thumb)')) {
+      const { height, minHeight } = view.getComputedStyle(scrollable, '::-webkit-scrollbar-thumb');
+      const resolvePixels = (value: string): number | undefined => {
+        if (value === 'auto') return 0;
+        if (!/^(?:\d+(?:\.\d*)?|\.\d+)px$/.test(value)) return undefined;
+        return Number.parseFloat(value);
+      };
+      const resolvedHeight = resolvePixels(height);
+      const resolvedMinHeight = resolvePixels(minHeight);
+      if (resolvedHeight === undefined || resolvedMinHeight === undefined) return false;
+      customThumbHeight = Math.max(resolvedHeight, resolvedMinHeight);
+    }
+
+    // Native scrollbar parts aren't DOM targets. Combine the scroll ratio with resolved CSS sizing,
+    // using track insets only for classic scrollbars that reserve space for buttons.
+    const { clientHeight, scrollHeight } = scrollable;
+    const thumbHeight = Math.min(
+      clientHeight,
+      Math.max((clientHeight * clientHeight) / scrollHeight, 2 * scrollbarWidth, customThumbHeight),
+    );
+    const progress = Math.max(0, Math.min(1, scrollTop / (scrollHeight - clientHeight)));
+    const thumbTop = (clientHeight - thumbHeight) * progress;
+    return trackY < thumbTop - trackInset || trackY > thumbTop + thumbHeight + trackInset;
+  }
+
+  private readonly onScrollbarPointerEnd = (event: PointerEvent) => {
+    const press = this.scrollbarPress;
+    if (!press || event.pointerId !== press.pointerId) return;
+    this.finishScrollbarPress(
+      event.type === 'pointerup' &&
+        (event.clientY !== press.clientY || this.revealScroll?.scrollbar === 'track'),
+    );
+  };
+
+  private readonly clearScrollbarPointer = () => {
+    this.finishScrollbarPress(false);
+  };
+
+  private finishScrollbarPress(userScroll: boolean): void {
+    if (!this.scrollbarPress) return;
+    this.scrollbarPress = undefined;
+    const reveal = this.revealScroll;
+    if (!reveal?.scrollbar) return;
+    reveal.scrollbar = userScroll ? 'released' : undefined;
+    if (userScroll) {
+      // A native drag or track click may already have scrolled without a pointermove.
+      // Let navigation revoke this release until a scroll actually changes the baseline.
+      this.onScroll();
+    } else if (reveal.endedWhilePressed) {
+      this.settleRevealScroll();
+    }
   }
 
   /**
@@ -1350,6 +1536,7 @@ export class MagicScrollDirective {
    * and cancel delayed restorations prior to data readiness.
    */
   private readonly onUserIntent = () => {
+    this.settleRevealScroll();
     this.pendingReset.set(null);
     this.userInterrupted = true;
     this.cancelRestorationForUserIntent();
@@ -1417,6 +1604,34 @@ export class MagicScrollDirective {
     }
   };
 
+  private readonly onRevealScrollEnd = () => {
+    const reveal = this.revealScroll;
+    if (reveal?.scrollbar && reveal.scrollbar !== 'released') {
+      // An instant reveal can emit scrollend while the scrollbar is still pressed.
+      reveal.endedWhilePressed = true;
+      return;
+    }
+    this.settleRevealScroll();
+  };
+
+  private settleRevealScroll(): void {
+    const reveal = this.revealScroll;
+    if (!reveal?.settling) return;
+    // A notification can still be queued at handoff; require movement from this position.
+    reveal.scrollTop = reveal.scrollable.scrollTop;
+    reveal.settling = false;
+    reveal.scrollbar = undefined;
+  }
+
+  private prepareRevealForNavigation(): void {
+    // The old reveal's scroll event can still be queued even after navigation finishes.
+    if (this.revealScroll?.settling) {
+      this.revealScroll.scrollbar = undefined;
+    } else {
+      this.revealScroll = undefined;
+    }
+  }
+
   /**
    * Handles scroll events by immediately updating `liveAnchor` for position preservation,
    * while debouncing `scrollRevision` increments to update the browser URL fragment without thrashing history.
@@ -1424,14 +1639,16 @@ export class MagicScrollDirective {
   private readonly onScroll = () => {
     if (!this.initialized || this.pendingReset() || this.layoutCorrectionFrameId !== undefined)
       return;
-    const revealScrollPosition = this.revealScrollPosition;
-    if (revealScrollPosition && revealScrollPosition.target === this.target()) {
-      const scrollable =
-        this.scrollable() ??
-        (this.document.scrollingElement as HTMLElement | null) ??
-        this.document.documentElement;
-      if (scrollable.scrollTop === revealScrollPosition.scrollTop) return;
-      this.revealScrollPosition = undefined;
+    const reveal = this.revealScroll;
+    if (reveal) {
+      // The browser can coalesce position changes before delivering the correction's scroll events.
+      if (
+        (reveal.settling && reveal.scrollbar !== 'released') ||
+        reveal.scrollable.scrollTop === reveal.scrollTop
+      ) {
+        return;
+      }
+      this.revealScroll = undefined;
     }
     if (!this.isSmoothNavigating) {
       const anchor = this.resolveActiveAnchor();

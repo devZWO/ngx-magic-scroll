@@ -113,6 +113,65 @@ test('missing project fallback succeeds when Project Highlights are already visi
   await expect(page).toHaveURL(/keep=yes#projekt-99$/);
 });
 
+test('a changed first reveal scroll event preserves the history entry and the next wheel publishes', async ({
+  page,
+}) => {
+  await page.goto(missingUrl);
+  const status = page.getByLabel('Restoration state');
+  const revision = page.getByLabel('Restoration revision');
+  await expect(status).toHaveText('pending');
+  const originalRevision = await revision.textContent();
+  const originalUrl = page.url();
+  const lookup = page.getByRole('button', { name: 'Finish project lookup' });
+  await lookup.focus();
+
+  const sample = await lookup.evaluate((button: HTMLButtonElement) => {
+    const scroller = document.scrollingElement;
+    if (!scroller) throw new Error('Missing document scroll container');
+    history.replaceState({ ...history.state, revealSource: 'offset-regression' }, '');
+    const state: unknown = history.state;
+    const historyLength = history.length;
+    const scrollTo = scroller.scrollTo;
+    return new Promise<{
+      state: unknown;
+      historyLength: number;
+      revealedTop: number;
+      eventTop: number;
+    }>((resolve) => {
+      Object.defineProperty(scroller, 'scrollTo', {
+        configurable: true,
+        value(options: ScrollToOptions) {
+          Reflect.deleteProperty(scroller, 'scrollTo');
+          scrollTo.call(scroller, options);
+          const revealedTop = scroller.scrollTop;
+          document.addEventListener(
+            'scroll',
+            () => resolve({ state, historyLength, revealedTop, eventTop: scroller.scrollTop }),
+            { once: true },
+          );
+          // Model a position change after reveal() measured its result, before native delivery.
+          queueMicrotask(() => (scroller.scrollTop = revealedTop - 7));
+        },
+      });
+      button.click();
+    });
+  });
+  expect(sample.eventTop).toBe(sample.revealedTop - 7);
+  await expect(page.locator('#project-highlights')).toBeInViewport();
+  await expect(lookup).toBeFocused();
+  await page.waitForTimeout(SETTLE);
+  await expect(page).toHaveURL(originalUrl);
+  await expect(status).toHaveText('pending');
+  expect(await revision.textContent()).toBe(originalRevision);
+  expect(
+    await page.evaluate(() => ({ state: history.state, historyLength: history.length })),
+  ).toEqual({ state: sample.state, historyLength: sample.historyLength });
+
+  await page.mouse.move(700, 500);
+  await page.mouse.wheel(0, 240);
+  await expect(page).toHaveURL(/keep=yes#project-(highlights|1|2)$/);
+});
+
 test('a real wheel immediately after fallback can publish the next scroll normally', async ({
   page,
 }) => {

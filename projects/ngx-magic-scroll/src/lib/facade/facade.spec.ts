@@ -68,6 +68,10 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+  for (const property of ['clientWidth', 'clientHeight', 'scrollHeight', 'scrollTop'] as const) {
+    Reflect.deleteProperty(document.documentElement, property);
+  }
+  Reflect.deleteProperty(window, 'CSS');
 });
 
 it('merges provider defaults hierarchically and preserves explicit false, zero and empty overrides', () => {
@@ -274,6 +278,9 @@ function setup(fragment: string | null = 'item-1', initialId?: number) {
       id?: number,
     ) {
       currentNav = { extras, trigger, id };
+    },
+    finishNavigation() {
+      currentNav = null;
     },
   };
   TestBed.configureTestingModule({
@@ -1134,7 +1141,43 @@ it('discards an old spy timer and late correction events but publishes the next 
   expect(routeFragment.value).toBe('original');
   expect(host.scroll().restorationStatus()).toEqual(restorationStatus);
 
+  container.dispatchEvent(new Event('scrollend'));
   container.scrollTop = 0.5;
+  container.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(50);
+  TestBed.tick();
+  expect(router.navigateByUrl).toHaveBeenCalledOnce();
+  expect(router.createUrlTree).toHaveBeenCalledWith(
+    [],
+    expect.objectContaining({ fragment: 'item-1', queryParamsHandling: 'preserve' }),
+  );
+});
+
+it('keeps the fragment when the first reveal scroll event arrives with a layout offset', () => {
+  vi.useFakeTimers();
+  const { host, container, region, render, scroll, router } = setup('original');
+  host.source.set([]);
+  host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+  render();
+  const directive = host.scroll();
+  const restorationStatus = directive.restorationStatus();
+  const action = document.createElement('button');
+  region.append(action);
+
+  container.scrollTop = 100;
+  scroll.revealElement.mockReturnValueOnce({ scrollable: container, scrollTop: 100, moved: true });
+  expect(directive.reveal(action)).toBe(true);
+
+  // The browser can adjust the position before delivering the queued scroll event.
+  container.scrollTop = 102;
+  container.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(50);
+  TestBed.tick();
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+  expect(directive.restorationStatus()).toEqual(restorationStatus);
+
+  container.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+  container.scrollTop = 222;
   container.dispatchEvent(new Event('scroll'));
   vi.advanceTimersByTime(50);
   TestBed.tick();
@@ -1165,6 +1208,578 @@ it('keeps repeated correction events suppressed at the latest measured container
   vi.advanceTimersByTime(100);
   TestBed.tick();
   expect(router.navigateByUrl).not.toHaveBeenCalled();
+});
+
+it('suppresses changing correction positions until scrollend and then accepts a new scroll', () => {
+  vi.useFakeTimers();
+  const { host, container, render, router } = setup('original');
+  host.source.set([]);
+  host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+  render();
+  expect(host.scroll().reveal('#item-1')).toBe(true);
+
+  for (const position of [2, 9]) {
+    container.scrollTop = position;
+    container.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(50);
+    TestBed.tick();
+  }
+  container.dispatchEvent(new Event('scrollend'));
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+  container.scrollTop = 120;
+  container.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(50);
+  TestBed.tick();
+  expect(router.navigateByUrl).toHaveBeenCalledOnce();
+});
+
+it('publishes a wheel scroll that starts before the queued reveal event', () => {
+  vi.useFakeTimers();
+  const { host, container, render, router } = setup('original');
+  host.source.set([]);
+  host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+  render();
+  expect(host.scroll().reveal('#item-1')).toBe(true);
+
+  container.scrollTop = 2;
+  container.dispatchEvent(new WheelEvent('wheel', { deltaY: 120 }));
+  container.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(50);
+  TestBed.tick();
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+  container.scrollTop = 122;
+  container.dispatchEvent(new Event('scroll'));
+  container.dispatchEvent(new Event('scrollend'));
+  vi.advanceTimersByTime(50);
+  TestBed.tick();
+  expect(router.navigateByUrl).toHaveBeenCalledOnce();
+});
+
+function mockScrollbar(container: HTMLElement) {
+  Object.defineProperties(container, {
+    clientWidth: { configurable: true, value: 85 },
+    offsetWidth: { configurable: true, value: 100 },
+    offsetHeight: { configurable: true, value: 500 },
+    scrollHeight: { configurable: true, value: 800 },
+  });
+}
+
+function mockOverlayScrollbar(container: HTMLElement) {
+  Object.defineProperties(container, {
+    clientWidth: { configurable: true, value: 100 },
+    offsetWidth: { configurable: true, value: 100 },
+    offsetHeight: { configurable: true, value: 500 },
+    scrollHeight: { configurable: true, value: 800 },
+  });
+}
+
+function pressScrollbar(target: EventTarget, options: PointerEventInit = {}) {
+  target.dispatchEvent(
+    new PointerEvent('pointerdown', {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 1,
+      clientX: 95,
+      clientY: 125,
+      bubbles: true,
+      ...options,
+    }),
+  );
+}
+
+it.each([
+  { scrollContext: 'element', direction: 'ltr' },
+  { scrollContext: 'viewport', direction: 'ltr' },
+  { scrollContext: 'element', direction: 'rtl' },
+] as const)(
+  'publishes a drag on an overlay $direction $scrollContext scrollbar while reveal settles',
+  ({ scrollContext, direction }) => {
+    vi.useFakeTimers();
+    const { host, container, region, render, router } = setup('original');
+    host.source.set([]);
+    host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+    const root = document.documentElement;
+    const scrollable = scrollContext === 'viewport' ? root : container;
+    const eventTarget = scrollContext === 'viewport' ? document : container;
+    if (scrollContext === 'element') container.style.direction = direction;
+    if (scrollContext === 'viewport') {
+      host.overflow.set('visible');
+      Object.defineProperties(root, {
+        clientWidth: { configurable: true, value: window.innerWidth },
+        clientHeight: { configurable: true, value: 500 },
+        scrollHeight: { configurable: true, value: 800 },
+        scrollTop: { configurable: true, writable: true, value: 0 },
+      });
+    } else {
+      mockOverlayScrollbar(container);
+    }
+    region.querySelector<HTMLElement>('#item-1')!.getBoundingClientRect = () =>
+      rect(110 - scrollable.scrollTop);
+    region.querySelector<HTMLElement>('#item-2')!.getBoundingClientRect = () =>
+      rect(200 - scrollable.scrollTop);
+    render();
+
+    expect(host.scroll().reveal('#item-1')).toBe(true);
+    const clientX =
+      direction === 'rtl' ? 2 : scrollContext === 'viewport' ? window.innerWidth - 2 : 98;
+    pressScrollbar(scrollable, { clientX, clientY: 125 });
+    scrollable.scrollTop = 100;
+    eventTarget.dispatchEvent(new Event('scroll'));
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientY: 225 }));
+    eventTarget.dispatchEvent(new Event('scrollend'));
+    vi.advanceTimersByTime(50);
+    TestBed.tick();
+
+    expect(router.navigateByUrl).toHaveBeenCalledOnce();
+    expect(router.createUrlTree).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(['element', 'viewport'] as const)(
+  'does not treat a content press at the %s overlay edge as a scrollbar drag',
+  (scrollContext) => {
+    vi.useFakeTimers();
+    const { host, container, region, render, router } = setup('original');
+    host.source.set([]);
+    host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+    const root = document.documentElement;
+    const scrollable = scrollContext === 'viewport' ? root : container;
+    const eventTarget = scrollContext === 'viewport' ? document : container;
+    if (scrollContext === 'viewport') {
+      host.overflow.set('visible');
+      Object.defineProperties(root, {
+        clientWidth: { configurable: true, value: window.innerWidth },
+        clientHeight: { configurable: true, value: 500 },
+        scrollHeight: { configurable: true, value: 800 },
+        scrollTop: { configurable: true, writable: true, value: 0 },
+      });
+    } else {
+      mockOverlayScrollbar(container);
+    }
+    region.querySelector<HTMLElement>('#item-1')!.getBoundingClientRect = () =>
+      rect(110 - scrollable.scrollTop);
+    region.querySelector<HTMLElement>('#item-2')!.getBoundingClientRect = () =>
+      rect(200 - scrollable.scrollTop);
+    render();
+
+    expect(host.scroll().reveal('#item-1')).toBe(true);
+    const clientX = scrollContext === 'viewport' ? window.innerWidth - 2 : 98;
+    pressScrollbar(region, { clientX, clientY: 125 });
+    scrollable.scrollTop = 100;
+    eventTarget.dispatchEvent(new Event('scroll'));
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientY: 225 }));
+    eventTarget.dispatchEvent(new Event('scrollend'));
+    vi.advanceTimersByTime(50);
+    TestBed.tick();
+
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+  },
+);
+
+it('publishes a stationary track click with a small custom thumb minimum height', () => {
+  vi.useFakeTimers();
+  const { host, container, region, render, router } = setup('original');
+  host.source.set([]);
+  host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+  mockScrollbar(container);
+  region.querySelector<HTMLElement>('#item-1')!.getBoundingClientRect = () =>
+    rect(220 - container.scrollTop);
+  region.querySelector<HTMLElement>('#item-2')!.getBoundingClientRect = () =>
+    rect(320 - container.scrollTop);
+  render();
+  const thumb = document.createElement('div').style;
+  thumb.height = 'auto';
+  thumb.minHeight = '1px';
+  const getComputedStyle = window.getComputedStyle;
+  Object.defineProperty(window, 'CSS', {
+    configurable: true,
+    value: { supports: (feature: string) => feature === 'selector(::-webkit-scrollbar-thumb)' },
+  });
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) =>
+    pseudo === '::-webkit-scrollbar-thumb' ? thumb : getComputedStyle(element, pseudo),
+  );
+
+  container.scrollTop = 150;
+  expect(host.scroll().reveal('#item-1')).toBe(true);
+  pressScrollbar(container, { clientY: 575 });
+  container.scrollTop = 100;
+  container.dispatchEvent(new Event('scroll'));
+  container.dispatchEvent(new Event('scrollend'));
+  window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientY: 575 }));
+  vi.advanceTimersByTime(50);
+  TestBed.tick();
+
+  expect(router.navigateByUrl).toHaveBeenCalledOnce();
+  expect(router.createUrlTree).toHaveBeenCalledWith(
+    [],
+    expect.objectContaining({ fragment: 'item-1' }),
+  );
+});
+
+it.each(['before', 'after', 'on the left before'])(
+  'publishes a scrollbar drag starting %s reveal',
+  (start) => {
+    vi.useFakeTimers();
+    const { host, container, region, render, router } = setup('original');
+    host.source.set([]);
+    host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+    mockScrollbar(container);
+    if (start === 'on the left before') {
+      Object.defineProperties(container, { clientLeft: { value: 20 }, clientWidth: { value: 60 } });
+      container.style.border = '5px solid';
+      container.style.direction = 'rtl';
+      container.style.scrollbarGutter = 'stable both-edges';
+    }
+    region.querySelector<HTMLElement>('#item-1')!.getBoundingClientRect = () =>
+      rect(110 - container.scrollTop);
+    region.querySelector<HTMLElement>('#item-2')!.getBoundingClientRect = () =>
+      rect(200 - container.scrollTop);
+    render();
+
+    if (start === 'on the left before') pressScrollbar(container, { clientX: 12 });
+    if (start === 'before') pressScrollbar(container);
+    expect(host.scroll().reveal('#item-1')).toBe(true);
+    if (start === 'after') pressScrollbar(container);
+
+    // A queued reveal event still must not publish when the thumb has not moved.
+    container.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(50);
+    TestBed.tick();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+    if (start !== 'after') {
+      container.scrollTop = 100;
+      container.dispatchEvent(new Event('scroll'));
+    }
+    container.dispatchEvent(
+      new PointerEvent('pointerup', { pointerId: 1, clientY: 225, bubbles: true }),
+    );
+    if (start === 'after') container.scrollTop = 100;
+    container.dispatchEvent(new Event('scroll'));
+    container.dispatchEvent(new Event('scrollend'));
+    vi.advanceTimersByTime(50);
+    TestBed.tick();
+    expect(router.navigateByUrl).toHaveBeenCalledOnce();
+    expect(router.createUrlTree).toHaveBeenCalledWith(
+      [],
+      expect.objectContaining({ fragment: 'item-2' }),
+    );
+  },
+);
+
+it.each([
+  { clientY: 145, finalTop: 100, releaseFirst: false },
+  { clientY: 575, finalTop: 200, releaseFirst: true },
+])(
+  'publishes a stationary scrollbar track click at $clientY',
+  ({ clientY, finalTop, releaseFirst }) => {
+    vi.useFakeTimers();
+    const { host, container, region, render, router } = setup('original');
+    host.source.set([]);
+    host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+    mockScrollbar(container);
+    region.querySelector<HTMLElement>('#item-1')!.getBoundingClientRect = () =>
+      rect(220 - container.scrollTop);
+    region.querySelector<HTMLElement>('#item-2')!.getBoundingClientRect = () =>
+      rect(320 - container.scrollTop);
+    render();
+
+    container.scrollTop = 150;
+    expect(host.scroll().reveal('#item-1')).toBe(true);
+    pressScrollbar(container, { clientY });
+    const release = () =>
+      window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientY }));
+    if (releaseFirst) {
+      release();
+      container.dispatchEvent(new Event('scroll')); // Queued reveal position, unchanged since pointerdown.
+      vi.advanceTimersByTime(50);
+      TestBed.tick();
+      expect(router.navigateByUrl).not.toHaveBeenCalled();
+    }
+    container.scrollTop = finalTop;
+    container.dispatchEvent(new Event('scroll'));
+    container.dispatchEvent(new Event('scrollend'));
+    if (!releaseFirst) release();
+    vi.advanceTimersByTime(50);
+    TestBed.tick();
+    expect(router.navigateByUrl).toHaveBeenCalledOnce();
+    expect(router.createUrlTree).toHaveBeenCalledWith(
+      [],
+      expect.objectContaining({ fragment: releaseFirst ? 'item-2' : 'item-1' }),
+    );
+  },
+);
+
+it.each([
+  { clientY: 575, correction: 0, height: 'auto', minHeight: '0px' },
+  { clientY: 512, correction: 2, height: 'auto', minHeight: '0px' },
+  { clientY: 575, correction: 2, height: '480px', minHeight: '0px' },
+  { clientY: 575, correction: 2, height: 'auto', minHeight: '480px' },
+  { clientY: 575, correction: 2, height: 'auto', minHeight: 'calc(100% - 1px)' },
+])(
+  'keeps reveal quiet for an unchanged position or ambiguous scrollbar click ($clientY, $height, $minHeight)',
+  ({ clientY, correction, height, minHeight }) => {
+    vi.useFakeTimers();
+    const { host, container, render, router } = setup('original');
+    host.source.set([]);
+    host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+    mockScrollbar(container);
+    render();
+    const thumb = document.createElement('div').style;
+    thumb.height = height;
+    thumb.minHeight = minHeight;
+    const getComputedStyle = window.getComputedStyle;
+    Object.defineProperty(window, 'CSS', {
+      configurable: true,
+      value: { supports: (feature: string) => feature === 'selector(::-webkit-scrollbar-thumb)' },
+    });
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) =>
+      pseudo === '::-webkit-scrollbar-thumb' ? thumb : getComputedStyle(element, pseudo),
+    );
+
+    container.scrollTop = 150;
+    expect(host.scroll().reveal('#item-1')).toBe(true);
+    pressScrollbar(container, { clientY });
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientY }));
+    container.scrollTop += correction;
+    container.dispatchEvent(new Event('scroll'));
+    container.dispatchEvent(new Event('scrollend'));
+    vi.advanceTimersByTime(50);
+    TestBed.tick();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+  },
+);
+
+it.each([false, true])(
+  'does not publish while a scrollbar thumb stays stationary (early scrollend: %s)',
+  (earlyEnd) => {
+    vi.useFakeTimers();
+    const { host, container, render, router } = setup('original');
+    host.source.set([]);
+    host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+    mockScrollbar(container);
+    render();
+    pressScrollbar(container);
+    expect(host.scroll().reveal('#item-1')).toBe(true);
+    if (earlyEnd) container.dispatchEvent(new Event('scrollend'));
+    container.scrollTop = 9;
+    container.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(50);
+    TestBed.tick();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientY: 125 }));
+    container.dispatchEvent(new Event('scroll'));
+    container.dispatchEvent(new Event('scrollend'));
+    vi.advanceTimersByTime(50);
+    TestBed.tick();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+    container.scrollTop = 120;
+    container.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(50);
+    TestBed.tick();
+    expect(router.navigateByUrl).toHaveBeenCalledOnce();
+  },
+);
+
+it('does not delay scrollbar scrolling when reveal did not need to move', () => {
+  vi.useFakeTimers();
+  const { host, container, render, router, scroll } = setup('original');
+  host.source.set([]);
+  host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+  mockScrollbar(container);
+  render();
+  pressScrollbar(container);
+  scroll.revealElement.mockReturnValueOnce({ scrollable: container, scrollTop: 0, moved: false });
+  expect(host.scroll().reveal('#item-2')).toBe(false);
+
+  container.scrollTop = 120;
+  container.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(50);
+  TestBed.tick();
+  expect(router.navigateByUrl).toHaveBeenCalledOnce();
+});
+
+it('preserves reveal suppression for presses outside the vertical scrollbar', () => {
+  vi.useFakeTimers();
+  const { host, container, region, render, router } = setup('original');
+  host.source.set([]);
+  host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+  mockScrollbar(container);
+  render();
+  expect(host.scroll().reveal('#item-1')).toBe(true);
+
+  container.dispatchEvent(new Event('pointerdown'));
+  pressScrollbar(container, { pointerType: 'touch' });
+  pressScrollbar(container, { button: 2 });
+  pressScrollbar(region);
+  pressScrollbar(container, { clientX: 50 });
+  pressScrollbar(container, { clientY: 99 });
+  pressScrollbar(container, { clientY: 601 });
+  pressScrollbar(container, { clientX: -1 });
+  pressScrollbar(container, { clientX: 101 });
+  Object.defineProperty(container, 'clientLeft', { value: 15 });
+  container.style.scrollbarGutter = 'stable both-edges';
+  container.style.direction = 'ltr';
+  pressScrollbar(container, { clientX: 10 });
+  Object.defineProperty(container, 'scrollHeight', { value: 500 });
+  pressScrollbar(container, { clientX: 10 });
+  vi.spyOn(document, 'defaultView', 'get').mockReturnValueOnce(null);
+  pressScrollbar(container);
+
+  container.scrollTop = 9;
+  container.dispatchEvent(new Event('scroll'));
+  container.dispatchEvent(new Event('scrollend'));
+  vi.advanceTimersByTime(50);
+  TestBed.tick();
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+});
+
+it('recognizes only the document viewport scrollbar when the region has no container', () => {
+  vi.useFakeTimers();
+  const { host, render, router } = setup('original');
+  host.overflow.set('visible');
+  host.source.set([]);
+  host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+  render();
+  const root = document.documentElement;
+  vi.spyOn(root, 'clientWidth', 'get').mockReturnValue(window.innerWidth - 15);
+  vi.spyOn(root, 'clientHeight', 'get').mockReturnValue(500);
+  const scrollHeight = vi.spyOn(root, 'scrollHeight', 'get').mockReturnValue(500);
+  vi.spyOn(root, 'scrollTop', 'get').mockReturnValue(0);
+  const x = window.innerWidth - 5;
+  const directive = host.scroll();
+  expect(directive.reveal('#item-1')).toBe(true);
+  pressScrollbar(document.body, { clientX: x });
+  pressScrollbar(root, { clientX: x });
+  scrollHeight.mockReturnValue(800);
+  pressScrollbar(root, { clientX: x - 20 });
+  pressScrollbar(root, { clientX: window.innerWidth });
+  pressScrollbar(root, { clientX: x, clientY: -1 });
+  pressScrollbar(root, { clientX: x, clientY: 501 });
+
+  vi.spyOn(root, 'scrollTop', 'get').mockReturnValue(9);
+  document.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(50);
+  TestBed.tick();
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+  pressScrollbar(root, { clientX: x });
+  window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 2 }));
+  expect(directive.reveal('#item-1')).toBe(true);
+  vi.spyOn(root, 'scrollTop', 'get').mockReturnValue(120);
+  window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1 }));
+  document.dispatchEvent(new Event('scroll'));
+  document.dispatchEvent(new Event('scrollend'));
+  vi.advanceTimersByTime(50);
+  TestBed.tick();
+  expect(router.navigateByUrl).toHaveBeenCalledOnce();
+});
+
+it.each(['pointerup', 'pointercancel', 'blur'])(
+  'forgets a scrollbar press that ends with %s before reveal',
+  (end) => {
+    vi.useFakeTimers();
+    const { host, container, render, router } = setup('original');
+    host.source.set([]);
+    host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+    mockScrollbar(container);
+    render();
+    pressScrollbar(container);
+    window.dispatchEvent(new PointerEvent(end, { pointerId: 1 }));
+    expect(host.scroll().reveal('#item-1')).toBe(true);
+    container.scrollTop = 9;
+    container.dispatchEvent(new Event('scroll'));
+    container.dispatchEvent(new Event('scrollend'));
+    vi.advanceTimersByTime(50);
+    TestBed.tick();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+  },
+);
+
+it.each(['none', 'thumb', 'track held', 'track released'])(
+  'does not let an old reveal event replace a newer navigation (scrollbar press: %s)',
+  (press) => {
+    vi.useFakeTimers();
+    const { host, container, render, routeFragment, router } = setup('original');
+    host.source.set([]);
+    host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+    render();
+    const directive = host.scroll();
+    if (press !== 'none') mockScrollbar(container);
+    if (press === 'thumb') {
+      pressScrollbar(container);
+    }
+    expect(directive.reveal('#item-1')).toBe(true);
+    if (press === 'track held' || press === 'track released') {
+      pressScrollbar(container, { clientY: 575 });
+    }
+    if (press === 'track released') {
+      window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientY: 575 }));
+    }
+
+    const url = '/test?query=2';
+    router.setNavigation({}, 'imperative', 1);
+    router.events.next(new NavigationStart(1, url));
+    routeFragment.next(null);
+    router.url = url;
+    router.events.next(new NavigationEnd(1, url, url));
+    router.finishNavigation();
+    render();
+    const newStatus = directive.restorationStatus();
+    expect(newStatus).toEqual({ state: 'idle', revision: 1 });
+
+    container.scrollTop = 2;
+    if (press === 'thumb' || press === 'track held') {
+      const clientY = press === 'track held' ? 575 : 225;
+      window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, clientY }));
+    }
+    container.dispatchEvent(new Event('scroll'));
+    container.dispatchEvent(new Event('scrollend'));
+    vi.advanceTimersByTime(50);
+    TestBed.tick();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+    expect(directive.restorationStatus()).toEqual(newStatus);
+
+    container.scrollTop = 120;
+    container.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(50);
+    TestBed.tick();
+    expect(router.navigateByUrl).toHaveBeenCalledOnce();
+  },
+);
+
+it('publishes an explicit scrollTo destination while a reveal scroll event is still queued', () => {
+  vi.useFakeTimers();
+  const { host, container, render, router } = setup('original');
+  host.source.set([]);
+  host.options.set({ anchorPrefixes: ['item-'], debounceTime: 50 });
+  render();
+  const directive = host.scroll();
+  expect(directive.reveal('#item-1')).toBe(true);
+  expect(directive.scrollTo('item-2', { behavior: 'instant' })).toBe(true);
+  render();
+  expect(router.navigateByUrl).toHaveBeenCalledOnce();
+  expect(router.createUrlTree).toHaveBeenCalledWith(
+    [],
+    expect.objectContaining({ fragment: 'item-2' }),
+  );
+
+  container.scrollTop = 2;
+  container.dispatchEvent(new Event('scroll'));
+  container.dispatchEvent(new Event('scrollend'));
+  vi.advanceTimersByTime(50);
+  TestBed.tick();
+  expect(router.navigateByUrl).toHaveBeenCalledOnce();
+  expect(directive.restorationStatus()).toEqual({
+    state: 'restored',
+    revision: 1,
+    destination: 'item-2',
+  });
 });
 
 it('clears reveal event ownership on container changes and destroy', () => {
