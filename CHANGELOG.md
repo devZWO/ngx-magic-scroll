@@ -6,6 +6,7 @@
 
 - Align the requested section below the sticky header when native same-document smooth scrolling finishes, even if content above the destination changes during the animation.
 - Cancel the in-progress scroll animation as soon as the user scrolls with the mouse wheel or starts a newer fragment navigation, so the old destination no longer pulls the viewport back.
+- Keep the requested section fragment when the layout shifts just after native smooth scrolling without moving the scroll container ([#38](https://github.com/devZWO/ngx-magic-scroll/issues/38)). This does not add a scroll correction when `preserveOnLayoutChange` is disabled.
 
 ## Release v1.5.3 (2026-12-06)
 

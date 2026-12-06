@@ -251,12 +251,16 @@ type LayoutTraceEntry = {
   smooth: string | null;
   deferred: boolean;
   frame: boolean;
+  timer: number | null;
+  source?: string;
   command?: { anchor: string | null; behavior?: ScrollBehavior; displacement?: number };
 };
 
+type LayoutPhase = 'during' | 'after' | 'none' | 'after-spy';
+
 async function traceNativeLayout(
   target: ReturnType<Page['locator']>,
-  settings: { readingLine: number; preserve: boolean; phase: 'during' | 'after' },
+  settings: { readingLine: number; preserve: boolean; phase: LayoutPhase },
 ) {
   return target.evaluate((anchor, { readingLine, preserve, phase }) => {
     type Options = { preserveOnLayoutChange?: boolean };
@@ -310,14 +314,14 @@ async function traceNativeLayout(
     const effective = directive.options();
 
     const preceding = document.getElementById('projekt-7')!;
-    const height = preceding.getBoundingClientRect().height;
+    let height = preceding.getBoundingClientRect().height;
     document.documentElement.style.overflowAnchor = 'none';
     const startY = scrollY;
     const trace: LayoutTraceEntry[] = [];
-    const record = (event: string, command?: LayoutTraceEntry['command']) => {
+    const record = (event: string, details: Pick<LayoutTraceEntry, 'command' | 'source'> = {}) => {
       const entry = {
         event,
-        command,
+        ...details,
         ms: Math.round(performance.now()),
         y: scrollY,
         top: anchor.getBoundingClientRect().top,
@@ -327,11 +331,32 @@ async function traceNativeLayout(
         smooth: directive.smoothNavigation ?? null,
         deferred: directive.pendingLayoutPreservation,
         frame: directive.layoutCorrectionFrameId !== undefined,
+        timer: directive.timer ?? null,
       };
       trace.push(entry);
       anchor.dataset['layoutTrace'] = JSON.stringify(trace);
       return entry;
     };
+    // Observe assignments even from the scroll listener that Angular has already registered.
+    let timer = directive.timer;
+    Object.defineProperty(directive, 'timer', {
+      configurable: true,
+      get: () => timer,
+      set: (next: number | undefined) => {
+        const previous = timer;
+        timer = next;
+        if (next !== undefined) record('spy-timer:start', { source: new Error().stack });
+        else if (previous !== undefined) record('spy-timer:clear');
+      },
+    });
+    for (const method of ['pushState', 'replaceState'] as const) {
+      const write = history[method].bind(history);
+      history[method] = (state: unknown, unused: string, nextUrl?: string | URL | null) => {
+        const url = location.href;
+        write(state, unused, nextUrl);
+        if (location.href !== url) record(`history:${method}`);
+      };
+    }
     const schedule = directive.scheduleLayoutPreservation.bind(directive);
     directive.scheduleLayoutPreservation = () => {
       record('schedule:before');
@@ -340,16 +365,29 @@ async function traceNativeLayout(
     };
     const end = directive.endSmoothNavigation.bind(directive);
     directive.endSmoothNavigation = () => {
-      record('end-smooth:before');
+      const completing =
+        phase === 'after' &&
+        directive.smoothNavigation === 'native-fragment' &&
+        !directive.pendingDestination;
+      if (completing) {
+        // Give the final correction real work regardless of the last animation frame's rounding.
+        preceding.style.minHeight = `${height + 10}px`;
+        height = preceding.getBoundingClientRect().height;
+      }
+      const before = record('end-smooth:before');
       end();
-      record('end-smooth:after');
+      const after = record('end-smooth:after');
+      if (completing) {
+        anchor.dataset['completionScroll'] = String(after.y - before.y);
+        anchor.dataset['historyAtCompletion'] = JSON.stringify(history.state);
+      }
     };
     const execute = directive.execute.bind(directive);
     directive.execute = (id, options) => {
       const command = { anchor: id ?? null, ...options };
-      record('execute:before', command);
+      record('execute:before', { command });
       const result = execute(id, options);
-      record('execute:after', command);
+      record('execute:after', { command });
       return result;
     };
     // Wait for the final scroll-spy revision as well as the correction frame and scrollend.
@@ -381,6 +419,7 @@ async function traceNativeLayout(
       record('resize-delivered');
     });
     resize.observe(preceding);
+    document.addEventListener('scroll', () => record('scroll'), true);
     document.addEventListener('scroll', () => {
       if (!moving) {
         if (scrollY === startY || !location.hash.endsWith('#projekt-8')) return;
@@ -408,7 +447,7 @@ async function traceNativeLayout(
     let quietFrames = 0;
     const settle = () => {
       const quiet =
-        resizeDelivered &&
+        (resizeDelivered || phase === 'none' || (phase === 'after-spy' && !shifted)) &&
         endedAt === scrollY &&
         !directive.smoothNavigation &&
         !directive.pendingDestination &&
@@ -417,6 +456,11 @@ async function traceNativeLayout(
         (directive.timer === undefined || directive.timer === firedTimer);
       quietFrames = quiet ? quietFrames + 1 : 0;
       if (quietFrames < 2) {
+        requestAnimationFrame(settle);
+      } else if (phase === 'after-spy' && !shifted) {
+        record('spy-settled:before-layout');
+        grow();
+        quietFrames = 0;
         requestAnimationFrame(settle);
       } else {
         const settled = record('settled');
@@ -430,8 +474,8 @@ async function traceNativeLayout(
   }, settings);
 }
 
-for (const phase of ['during', 'after'] as const) {
-  for (const preserve of [false, true]) {
+for (const phase of ['during', 'after', 'none', 'after-spy'] as const) {
+  for (const preserve of phase === 'none' || phase === 'after-spy' ? [false] : [false, true]) {
     test(`layout diagnostic: ${phase} native scroll, preserve ${preserve ? 'on' : 'off'}`, async ({
       page,
       browser,
@@ -442,6 +486,7 @@ for (const phase of ['during', 'after'] as const) {
         startAnchor: 'projekt-1',
       });
       const options = await traceNativeLayout(target, { readingLine, preserve, phase });
+      const entries = await page.evaluate(() => history.length);
       try {
         expect(options.original.preserveOnLayoutChange).toBe(false);
         expect(options.effective).toEqual({
@@ -449,19 +494,28 @@ for (const phase of ['during', 'after'] as const) {
           preserveOnLayoutChange: preserve,
         });
         await requestSection();
-        await expect(target).toHaveAttribute('data-layout-shift', '350');
+        if (phase === 'after') {
+          await expect(target).toHaveAttribute('data-completion-scroll', /^[1-9]\d*$/);
+        }
+        if (phase !== 'none') await expect(target).toHaveAttribute('data-layout-shift', '350');
         await expect(target).toHaveAttribute('data-layout-final-top', /.+/);
         await test.step('Check the final scroll position', async () => {
           const finalTop = Number(await target.getAttribute('data-layout-final-top'));
-          if (phase === 'after' && !preserve) {
+          if ((phase === 'after' || phase === 'after-spy') && !preserve) {
             await expect.soft(target).toHaveAttribute('data-layout-scroll-delta', '0');
             expect.soft(finalTop).toBeCloseTo(readingLine + 350, 0);
           } else {
             expect.soft(finalTop).toBeCloseTo(readingLine, 0);
           }
         });
-        await test.step('Check that the requested section fragment stays in the URL', () => {
-          expect(new URL(page.url()).hash).toBe(sectionUrl.slice(1));
+        await test.step('Check the requested section, query and history entry', async () => {
+          await expect(page).toHaveURL(sectionUrl);
+          expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+          if (phase === 'after') {
+            expect(await page.evaluate(() => JSON.stringify(history.state))).toBe(
+              await target.getAttribute('data-history-at-completion'),
+            );
+          }
         });
       } finally {
         const trace: unknown = JSON.parse((await target.getAttribute('data-layout-trace')) ?? '[]');

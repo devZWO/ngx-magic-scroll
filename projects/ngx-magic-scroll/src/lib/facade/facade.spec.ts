@@ -865,6 +865,141 @@ it.each([false, true])(
   },
 );
 
+it.each([
+  'own notification',
+  'document notification',
+  'document fallback notification',
+  'pending publication only',
+  'no correction movement',
+  'failed correction',
+  'external vertical scroll',
+  'external horizontal scroll',
+  'wheel',
+  'touch',
+  'keyboard',
+  'scrollbar',
+  'new navigation',
+] as const)('distinguishes native completion from regular scroll: %s', (scenario) => {
+  vi.useFakeTimers();
+  const { host, container, region, render, scroll, router, routeFragment } = setup('item-1', 1);
+  host.options.set({
+    anchorPrefixes: ['item-'],
+    preserveOnLayoutChange: false,
+    debounceTime: 500,
+  });
+  host.source.set([1]);
+  render();
+  const viewport =
+    scenario === 'document notification' || scenario === 'document fallback notification';
+  const scrollable = viewport ? document.documentElement : container;
+  const eventTarget = viewport ? document : container;
+  if (viewport) {
+    host.overflow.set('visible');
+    render();
+    window.dispatchEvent(new Event('resize'));
+    const previous = Object.getOwnPropertyDescriptor(document, 'scrollingElement');
+    Object.defineProperty(document, 'scrollingElement', {
+      configurable: true,
+      value: scenario === 'document notification' ? scrollable : null,
+    });
+    onTestFinished(() => {
+      if (previous) Object.defineProperty(document, 'scrollingElement', previous);
+      else Reflect.deleteProperty(document, 'scrollingElement');
+    });
+  }
+  const scrollTop = scrollable.scrollTop;
+  const scrollBehavior = scrollable.style.scrollBehavior;
+  const previousScrollTo = Object.getOwnPropertyDescriptor(scrollable, 'scrollTo');
+  onTestFinished(() => {
+    scrollable.scrollTop = scrollTop;
+    scrollable.style.scrollBehavior = scrollBehavior;
+    if (previousScrollTo) Object.defineProperty(scrollable, 'scrollTo', previousScrollTo);
+    else Reflect.deleteProperty(scrollable, 'scrollTo');
+  });
+  scrollable.scrollTop = 100;
+  scrollable.style.scrollBehavior = 'smooth';
+  scrollable.scrollTo = (options?: ScrollToOptions | number, y?: number) => {
+    scrollable.scrollTop = (typeof options === 'number' ? y : options?.top) ?? scrollable.scrollTop;
+  };
+  let reflow = 0;
+  const target = region.querySelector<HTMLElement>('#item-2')!;
+  const other = region.querySelector<HTMLElement>('#item-1')!;
+  const start = viewport ? 200 : 300;
+  target.getBoundingClientRect = () => rect(start + reflow - scrollable.scrollTop);
+  other.getBoundingClientRect = () => rect(start - 5 + reflow - scrollable.scrollTop);
+  const query = document.querySelector.bind(document);
+  vi.spyOn(document, 'querySelector').mockImplementation((selector) =>
+    selector === ':target' ? target : query(selector),
+  );
+  router.setNavigation({}, 'hashchange', 2);
+  router.url = '/test?query=1#item-2';
+  routeFragment.next('item-2');
+  router.events.next(new NavigationEnd(2, router.url, router.url));
+  render();
+  router.finishNavigation();
+  scroll.scroll.mockClear();
+  scroll.scroll.mockImplementation(() => {
+    if (scenario === 'failed correction') return false;
+    if (scenario !== 'no correction movement') scrollable.scrollTop = 200;
+    return true;
+  });
+
+  vi.advanceTimersByTime(100);
+  eventTarget.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(150);
+  expect(scroll.scroll).toHaveBeenCalledExactlyOnceWith(
+    'item-2',
+    expect.objectContaining({ behavior: 'instant', displacement: 0 }),
+  );
+  const settledTop = scrollable.scrollTop;
+  switch (scenario) {
+    case 'external vertical scroll':
+      container.scrollTop += 5;
+      break;
+    case 'external horizontal scroll':
+      container.scrollLeft += 5;
+      break;
+    case 'wheel':
+      container.dispatchEvent(new WheelEvent('wheel', { deltaY: 20 }));
+      break;
+    case 'touch':
+      container.dispatchEvent(new Event('touchstart'));
+      break;
+    case 'keyboard':
+      container.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+      break;
+    case 'scrollbar':
+      mockScrollbar(container);
+      pressScrollbar(container);
+      break;
+    case 'new navigation':
+      router.setNavigation({}, 'imperative', 3);
+      router.events.next(new NavigationStart(3, '/test?query=2#item-2'));
+      router.finishNavigation();
+      break;
+  }
+  if (scenario !== 'pending publication only') eventTarget.dispatchEvent(new Event('scroll'));
+  reflow = 350;
+  vi.advanceTimersByTime(500);
+  render();
+
+  const keepDestination =
+    viewport || scenario === 'own notification' || scenario === 'pending publication only';
+  expect(scrollable.scrollTop).toBe(settledTop + (scenario === 'external vertical scroll' ? 5 : 0));
+  expect(scroll.scroll).toHaveBeenCalledTimes(1);
+  expect(host.scroll().activeAnchor()).toBe(keepDestination ? 'item-2' : 'item-1');
+  expect(router.navigateByUrl).toHaveBeenCalledTimes(keepDestination ? 0 : 1);
+
+  if (scenario === 'own notification') {
+    // Only the first notification belongs to the correction, even at the same position.
+    container.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(500);
+    render();
+    expect(host.scroll().activeAnchor()).toBe('item-1');
+    expect(router.navigateByUrl).toHaveBeenCalledOnce();
+  }
+});
+
 it.each(['element', 'document', 'window'] as const)(
   'animates toward the fragment and yields subsequent frames to %s wheel input',
   (scrollContext) => {

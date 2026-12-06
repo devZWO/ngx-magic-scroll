@@ -339,6 +339,12 @@ export class MagicScrollDirective {
   private smoothNavTimeoutTimer?: ReturnType<typeof setTimeout>;
   /** Active frame of the cancellable animation replacing browser-owned fragment scrolling. */
   private nativeScrollFrameId?: number;
+  private nativeCompletionScroll?: {
+    readonly target: HTMLElement | Document;
+    readonly scrollable: Element;
+    readonly scrollTop: number;
+    readonly scrollLeft: number;
+  };
 
   constructor() {
     const destroyRef = inject(DestroyRef);
@@ -346,22 +352,23 @@ export class MagicScrollDirective {
     const initialNavigationId = this.currentNavigation()?.id;
     let previousUrl = router.url;
     router.events?.pipe(takeUntilDestroyed(destroyRef)).subscribe((event) => {
-      if (event instanceof NavigationStart && this.pendingReset()) {
+      if (event instanceof NavigationStart) {
+        if (isLibraryNavigation(this.currentNavigation())) return;
+        this.nativeCompletionScroll = undefined;
+        if (!this.pendingReset()) return;
         // A same-fragment query navigation can be the update itself. Do not infer reset intent
         // from that navigation; only a competing destination can supersede this explicit request.
-        if (!isLibraryNavigation(this.currentNavigation())) {
-          const destination = router.parseUrl(event.url);
-          const fragmentChanged = destination.fragment !== this.lastProcessedFragment;
-          const previous = router.parseUrl(previousUrl);
-          destination.fragment = previous.fragment = null;
-          destination.queryParams = previous.queryParams = {};
-          if (
-            event.navigationTrigger === 'popstate' ||
-            fragmentChanged ||
-            router.serializeUrl(destination) !== router.serializeUrl(previous)
-          ) {
-            this.pendingReset.set(null);
-          }
+        const destination = router.parseUrl(event.url);
+        const fragmentChanged = destination.fragment !== this.lastProcessedFragment;
+        const previous = router.parseUrl(previousUrl);
+        destination.fragment = previous.fragment = null;
+        destination.queryParams = previous.queryParams = {};
+        if (
+          event.navigationTrigger === 'popstate' ||
+          fragmentChanged ||
+          router.serializeUrl(destination) !== router.serializeUrl(previous)
+        ) {
+          this.pendingReset.set(null);
         }
         return;
       }
@@ -1577,6 +1584,7 @@ export class MagicScrollDirective {
     }
 
     this.scrollbarPress = { pointerId: event.pointerId, clientY: event.clientY };
+    this.nativeCompletionScroll = undefined;
     const reveal = this.revealScroll;
     if (reveal?.settling) {
       reveal.endedWhilePressed = false;
@@ -1786,7 +1794,18 @@ export class MagicScrollDirective {
    * Handles scroll events by immediately updating `liveAnchor` for position preservation,
    * while debouncing `scrollRevision` increments to update the browser URL fragment without thrashing history.
    */
-  private readonly onScroll = () => {
+  private readonly onScroll = (event?: Event) => {
+    const completion = this.nativeCompletionScroll;
+    if (event && completion) {
+      this.nativeCompletionScroll = undefined;
+      if (
+        event.target === completion.target &&
+        completion.scrollable.scrollTop === completion.scrollTop &&
+        completion.scrollable.scrollLeft === completion.scrollLeft
+      ) {
+        return;
+      }
+    }
     if (!this.initialized || this.pendingReset() || this.layoutCorrectionFrameId !== undefined)
       return;
     if (this.smoothNavigation === 'native-fragment' && this.pendingDestination) return;
@@ -1865,7 +1884,23 @@ export class MagicScrollDirective {
     if (nativeDestination) {
       // Align against current layout, not the destination measured before the animation.
       this.pendingLayoutPreservation = false;
-      this.execute(nativeDestination, { behavior: 'instant', displacement: 0 });
+      this.discardPendingPublication();
+      const container = this.scrollable();
+      const scrollable =
+        container ?? this.document.scrollingElement ?? this.document.documentElement;
+      const previousScrollTop = scrollable.scrollTop;
+      if (
+        this.execute(nativeDestination, { behavior: 'instant', displacement: 0 }) &&
+        scrollable.scrollTop !== previousScrollTop
+      ) {
+        // A layout change can move the anchor before this correction's scroll event is delivered.
+        this.nativeCompletionScroll = {
+          target: container ?? this.document,
+          scrollable,
+          scrollTop: scrollable.scrollTop,
+          scrollLeft: scrollable.scrollLeft,
+        };
+      }
     }
     if (this.stickyDestination) {
       this.holdDestination(this.stickyDestination);
@@ -1892,6 +1927,7 @@ export class MagicScrollDirective {
   }
 
   private cancelSmoothNavigation(): void {
+    this.nativeCompletionScroll = undefined;
     this.cancelNativeScrollFrame();
     if (this.smoothNavEndHandler && this.smoothNavTarget) {
       const wheelTarget =
