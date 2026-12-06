@@ -44,6 +44,261 @@ test('keeps a tall section although its nested anchor is fully visible, and repe
   expect(await page.evaluate(() => window.history.length)).toBe(history);
 });
 
+test('keeps the section fragment when layout shifts before the first restoration scroll event', async ({
+  page,
+}) => {
+  const nested = 'ziel-projekte-liste';
+  const section = 'ziel-projekte';
+  const base = '/#/destinations?keep=yes';
+  await page.goto(`${base}#${nested}`);
+  await aligned(page, `#${nested}`, '.viewport');
+  const entries = await page.evaluate(() => history.length);
+
+  const viewport = page.locator('.viewport');
+  await viewport.evaluate((viewport, section) => {
+    const precedingContent = viewport.querySelector<HTMLElement>('#ziel-einleitung')!;
+    const target = viewport.querySelector<HTMLElement>(`#${section}`)!;
+    // Make the layout change visible instead of letting native scroll anchoring compensate for it.
+    viewport.style.overflowAnchor = 'none';
+    viewport.addEventListener(
+      'scroll',
+      () => {
+        viewport.dataset['fragmentAtScroll'] = location.hash;
+        viewport.dataset['historyAtScroll'] = JSON.stringify(history.state);
+        const before = target.getBoundingClientRect().top;
+        const scrollTop = viewport.scrollTop;
+        precedingContent.style.minHeight = `${precedingContent.getBoundingClientRect().height + 2}px`;
+        viewport.dataset['layoutShift'] = String(target.getBoundingClientRect().top - before);
+        viewport.dataset['scrollDelta'] = String(viewport.scrollTop - scrollTop);
+      },
+      { capture: true, once: true },
+    );
+  }, section);
+  await page.goto(`${base}#${section}`);
+  await expect(viewport).toHaveAttribute('data-fragment-at-scroll', `${base.slice(1)}#${section}`);
+  await expect(viewport).toHaveAttribute('data-layout-shift', '2');
+  await expect(viewport).toHaveAttribute('data-scroll-delta', '0');
+  await aligned(page, `#${section}`, '.viewport');
+  await page.waitForTimeout(SETTLE);
+
+  await expect(page).toHaveURL(`${base}#${section}`);
+  expect(await page.evaluate(() => JSON.stringify(history.state))).toBe(
+    await viewport.getAttribute('data-history-at-scroll'),
+  );
+  expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+
+  await page.goBack();
+  await expect(page).toHaveURL(`${base}#${nested}`);
+  await page.goForward();
+  await expect(page).toHaveURL(`${base}#${section}`);
+  await aligned(page, `#${section}`, '.viewport');
+
+  await viewport.hover();
+  await page.mouse.wheel(0, 40);
+  await expect(page).toHaveURL(`${base}#${nested}`);
+  expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+});
+
+async function nativeSmoothFragment(page: Page, alreadyAligned = false) {
+  const base = '/#/master-detail?keep=yes';
+  const section = 'projekt-8';
+  const nested = 'projekt-8-description';
+  const sectionHash = `${base.slice(1)}#${section}`;
+  const nestedUrl = `${base}#${nested}`;
+  const target = page.locator(`#${section}`);
+  await page.goto(base);
+  await target.evaluate(
+    (el, { nested, sectionHash, alreadyAligned }) => {
+      // Only the nested anchor fits fully below the sticky header.
+      el.style.minHeight = '100vh';
+      const heading = el.querySelector('h3')!;
+      heading.id = nested;
+      if (alreadyAligned) heading.style.cssText = 'position: absolute; top: 0; margin-top: 0';
+
+      // With hash-based routing, Chromium looks for the entire hash as a DOM id.
+      const nativeTarget = document.createElement('span');
+      nativeTarget.id = sectionHash.slice(1);
+      nativeTarget.style.cssText = 'position: absolute; top: 0; left: 0';
+      el.style.position = 'relative';
+      el.prepend(nativeTarget);
+      document.documentElement.style.scrollBehavior = 'smooth';
+    },
+    { nested, sectionHash, alreadyAligned },
+  );
+  const readingLine = await page
+    .locator('.portfolio-layout')
+    .evaluate((el) => Number.parseFloat(getComputedStyle(el).getPropertyValue('--header-offset')));
+
+  const top = (id: string) =>
+    page.locator(`#${id}`).evaluate((el) => el.getBoundingClientRect().top);
+  await page.goto(nestedUrl);
+  await expect.poll(() => top(nested)).toBeCloseTo(readingLine, 0);
+
+  const requestSection = () =>
+    page.evaluate(
+      (hash) =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => {
+            location.hash = hash;
+            resolve();
+          }),
+        ),
+      sectionHash,
+    );
+  return {
+    section,
+    nestedUrl,
+    sectionUrl: `${base}#${section}`,
+    target,
+    readingLine,
+    top,
+    requestSection,
+  };
+}
+
+test('keeps the section fragment after a native same-document smooth scroll', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'Reproduces a Chromium native fragment scroll race.');
+  const { section, nestedUrl, sectionUrl, target, readingLine, top, requestSection } =
+    await nativeSmoothFragment(page);
+  const entries = await page.evaluate(() => history.length);
+  await target.evaluate((anchor, offset) => {
+    const start = anchor.getBoundingClientRect().top;
+    document.addEventListener('scroll', () => {
+      const current = anchor.getBoundingClientRect().top;
+      if (current > start + 4 && current < offset - 4) anchor.dataset['animated'] = 'true';
+    });
+  }, readingLine);
+
+  await requestSection();
+  await expect(target).toHaveAttribute('data-animated', 'true');
+  await expect.poll(() => top(section)).toBeCloseTo(readingLine, 0);
+  const state = await page.evaluate(() => history.state);
+  await page.waitForTimeout(SETTLE);
+  await expect(page).toHaveURL(sectionUrl);
+  expect(await page.evaluate(() => history.state)).toEqual(state);
+  expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+
+  await page.goBack();
+  await expect(page).toHaveURL(nestedUrl);
+  await page.goForward();
+  await expect(page).toHaveURL(sectionUrl);
+  await expect.poll(() => top(section)).toBeCloseTo(readingLine, 0);
+  await page.mouse.move(800, 500);
+  await page.mouse.wheel(0, 135);
+  await expect(page).toHaveURL(nestedUrl);
+  expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+});
+
+test('keeps the sticky offset when the native target is already aligned', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'Exercises the Chromium native fragment scroll race.');
+  const { section, sectionUrl, readingLine, top, requestSection } = await nativeSmoothFragment(
+    page,
+    true,
+  );
+  expect(await top(section)).toBeCloseTo(readingLine, 0);
+
+  await requestSection();
+  await page.waitForTimeout(SETTLE);
+  await expect(page).toHaveURL(sectionUrl);
+  expect(await top(section)).toBeCloseTo(readingLine, 0);
+});
+
+test('leaves a newer fragment navigation in control while the native animation is moving', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'Exercises the Chromium native fragment scroll race.');
+  const { target, readingLine, top, requestSection } = await nativeSmoothFragment(page);
+  const next = '/#/master-detail?keep=next#projekt-9';
+  await target.evaluate(
+    (anchor, { offset, hash }) => {
+      const start = anchor.getBoundingClientRect().top;
+      const onScroll = () => {
+        const current = anchor.getBoundingClientRect().top;
+        if (current <= start + 4 || current >= offset - 4) return;
+        document.removeEventListener('scroll', onScroll);
+        location.hash = hash;
+      };
+      document.addEventListener('scroll', onScroll);
+    },
+    { offset: readingLine, hash: next.slice(1) },
+  );
+
+  await requestSection();
+  await expect(page).toHaveURL(next);
+  await expect.poll(() => top('projekt-9')).toBeCloseTo(readingLine, 0);
+  await page.waitForTimeout(SETTLE);
+  await expect(page).toHaveURL(next);
+  expect(await top('projekt-9')).toBeCloseTo(readingLine, 0);
+});
+
+test('realigns to the measured sticky offset and leaves an immediate next navigation intact', async ({
+  page,
+}) => {
+  const base = '/#/master-detail?keep=yes';
+  const section = 'projekt-8';
+  const nested = 'projekt-8-description';
+  const next = '/#/master-detail?keep=next#projekt-9';
+  await page.goto(`${base}#${section}`);
+  await page
+    .locator(`#${section} h3`)
+    .first()
+    .evaluate((heading, id) => (heading.id = id), nested);
+  const layout = page.locator('.portfolio-layout');
+  const readingLine = await layout.evaluate((el) =>
+    Number.parseFloat(getComputedStyle(el).getPropertyValue('--header-offset')),
+  );
+  expect(readingLine).toBeGreaterThan(16);
+  const distanceToReadingLine = (id: string) =>
+    page
+      .locator(`#${id}`)
+      .evaluate((el, offset) => el.getBoundingClientRect().top - offset, readingLine);
+
+  await page.goto(`${base}#${nested}`);
+  await expect.poll(() => distanceToReadingLine(nested)).toBeCloseTo(0, 0);
+  await layout.evaluate(
+    (el, { section, next, readingLine }) => {
+      const target = document.getElementById(section)!;
+      const preceding = document.getElementById('projekt-7')!;
+      document.documentElement.style.overflowAnchor = 'none';
+      const onScroll = () => {
+        if (!location.hash.endsWith(`#${section}`)) return;
+        if (!el.hasAttribute('data-shifted')) {
+          preceding.style.minHeight = `${preceding.getBoundingClientRect().height + 2}px`;
+          el.setAttribute('data-shifted', '');
+        } else if (Math.abs(target.getBoundingClientRect().top - readingLine) < 1) {
+          document.removeEventListener('scroll', onScroll, true);
+          el.setAttribute('data-realized-offset', String(target.getBoundingClientRect().top));
+          location.hash = next.slice(1);
+        }
+      };
+      document.addEventListener('scroll', onScroll, true);
+    },
+    { section, next, readingLine },
+  );
+  await page.goto(`${base}#${section}`);
+  await expect(layout).toHaveAttribute('data-realized-offset', /.+/);
+  expect(Number(await layout.getAttribute('data-realized-offset'))).toBeCloseTo(readingLine, 0);
+  await expect(page).toHaveURL(next);
+  await expect.poll(() => distanceToReadingLine('projekt-9')).toBeCloseTo(0, 0);
+  const state = await page.evaluate(() => JSON.stringify(history.state));
+  await page.waitForTimeout(SETTLE);
+  await expect(page).toHaveURL(next);
+  await expect.poll(() => distanceToReadingLine('projekt-9')).toBeCloseTo(0, 0);
+  expect(await page.evaluate(() => JSON.stringify(history.state))).toBe(state);
+
+  await page.goBack();
+  await expect(page).toHaveURL(`${base}#${section}`);
+  await page.goForward();
+  await expect(page).toHaveURL(next);
+});
+
 test('releases the destination when the user scrolls', async ({ page }) => {
   await page.goto('/#/destinations#ziel-ende');
   await atScrollEnd(page);

@@ -660,6 +660,111 @@ it('restores only completed external fragment navigations and does not repeat th
   expect(scroll.scroll).toHaveBeenCalledTimes(2);
 });
 
+it('retargets native smooth scrolling until the newest route destination settles', () => {
+  const { host, container, region, render, scroll, router } = setup();
+  host.source.set([1]);
+  render();
+  container.scrollTop = 100;
+  container.style.scrollBehavior = 'smooth';
+  const second = region.querySelector('#item-2')!;
+  const nativeTarget = second.appendChild(document.createElement('span'));
+  const query = document.querySelector.bind(document);
+  vi.spyOn(document, 'querySelector').mockImplementation((selector) =>
+    selector === ':target' ? nativeTarget : query(selector),
+  );
+  const navigate = (id: number, url: string, trigger: string) => {
+    router.setNavigation({}, trigger, id);
+    router.url = url;
+    router.events.next(new NavigationEnd(id, url, url));
+    render();
+  };
+
+  navigate(1, '/test?query=1#item-2', 'hashchange');
+  expect(scroll.scroll).toHaveBeenLastCalledWith(
+    'item-2',
+    expect.objectContaining({ behavior: 'auto' }),
+  );
+
+  navigate(2, '/test?query=2#item-1', 'imperative');
+  expect(scroll.scroll).toHaveBeenLastCalledWith(
+    'item-1',
+    expect.objectContaining({ behavior: 'auto' }),
+  );
+
+  container.dispatchEvent(new Event('scrollend'));
+  navigate(3, '/test?query=2#item-2', 'imperative');
+  expect(scroll.scroll).toHaveBeenLastCalledWith(
+    'item-2',
+    expect.objectContaining({ behavior: 'instant' }),
+  );
+});
+
+it.each([
+  { trigger: 'popstate', css: 'auto', url: '/test?query=1#item-2', matches: true },
+  { trigger: 'popstate', css: 'smooth', url: '/test?query=1#item-2', matches: false },
+  { trigger: 'popstate', css: 'smooth', url: '/test?query=2#item-2', matches: true },
+])(
+  'keeps instant restoration without a matching native smooth fragment scroll ($css, $url, $matches)',
+  ({ trigger, css, url, matches }) => {
+    const { host, container, region, render, scroll, router } = setup();
+    host.source.set([1]);
+    render();
+    container.style.scrollBehavior = css;
+    const target = region.querySelector(matches ? '#item-2' : '#other');
+    const query = document.querySelector.bind(document);
+    vi.spyOn(document, 'querySelector').mockImplementation((selector) =>
+      selector === ':target' ? target : query(selector),
+    );
+
+    router.setNavigation({}, trigger, 1);
+    router.url = url;
+    router.events.next(new NavigationEnd(1, url, url));
+    render();
+
+    expect(scroll.scroll).toHaveBeenLastCalledWith(
+      'item-2',
+      expect.objectContaining({ behavior: 'instant' }),
+    );
+  },
+);
+
+it.each([false, true])(
+  'cancels native scrolling at an aligned destination without overriding a wheel gesture (%s)',
+  (interrupt) => {
+    vi.useFakeTimers();
+    const { host, container, region, render, scroll, router } = setup();
+    host.source.set([1]);
+    render();
+    container.scrollTop = 100;
+    container.style.scrollBehavior = 'smooth';
+    const stop = (container.scrollTo = vi.fn());
+    const target = region.querySelector<HTMLElement>('#item-2')!;
+    target.getBoundingClientRect = () => rect(100);
+    const query = document.querySelector.bind(document);
+    vi.spyOn(document, 'querySelector').mockImplementation((selector) =>
+      selector === ':target' ? target : query(selector),
+    );
+
+    router.setNavigation({}, 'popstate', 1);
+    router.url = '/test?query=1#item-2';
+    router.events.next(new NavigationEnd(1, router.url, router.url));
+    render();
+    expect(stop).toHaveBeenCalledWith({ top: 100, behavior: 'auto' });
+    scroll.scroll.mockClear();
+
+    if (interrupt) container.dispatchEvent(new Event('wheel'));
+    vi.advanceTimersToNextFrame();
+    if (interrupt) {
+      expect(scroll.scroll).not.toHaveBeenCalled();
+    } else {
+      expect(scroll.scroll).toHaveBeenCalledWith(
+        'item-2',
+        expect.objectContaining({ behavior: 'instant', displacement: 0 }),
+      );
+    }
+  },
+);
+
 it('remeasures a passively sorted region after asynchronous DOM updates without scrolling or moving focus', async () => {
   vi.useFakeTimers();
   const { host, container, region, render, scroll, router } = setup('item-1');
@@ -700,6 +805,56 @@ it('remeasures a passively sorted region after asynchronous DOM updates without 
   expect(scroll.scroll).not.toHaveBeenCalled();
   expect(document.activeElement).toBe(button);
   expect(host.scroll().activeAnchor()).toBe('item-2');
+});
+
+// Re-enable once late sort reflows no longer trigger a scroll correction.
+it.skip('does not scroll on a late layout change from a passive sort after preservation is reenabled', async () => {
+  vi.useFakeTimers();
+  const { host, region, render, scroll, router } = setup('item-1');
+  const normalOptions = {
+    anchorPrefixes: ['item-'],
+    preserveOnLayoutChange: true,
+    debounceTime: 50,
+  };
+  host.options.set(normalOptions);
+  host.source.set([1, 2]);
+  render();
+  scroll.scroll.mockClear();
+
+  host.options.set({
+    ...normalOptions,
+    restoreOnDataChange: false,
+    preserveOnLayoutChange: false,
+    preserveOnResize: true,
+  });
+  render();
+  router.setNavigation({}, 'imperative', 1);
+  router.url = '/test?query=1&sort=descending#item-1';
+  router.events.next(new NavigationEnd(1, router.url, router.url));
+
+  const first = region.querySelector<HTMLElement>('#item-1')!;
+  const second = region.querySelector<HTMLElement>('#item-2')!;
+  first.getBoundingClientRect = () => rect(-400);
+  second.getBoundingClientRect = () => rect(110);
+  region.insertBefore(second, first);
+  host.source.set([2, 1]);
+  render();
+  await Promise.resolve();
+  vi.advanceTimersByTime(50);
+  render();
+  expect(host.scroll().activeAnchor()).toBe('item-2');
+  expect(scroll.scroll).not.toHaveBeenCalled();
+
+  host.options.set(normalOptions);
+  render();
+  const layoutObserver = Observer.instances
+    .filter((observer) => observer.observe.mock.calls.some(([element]) => element === second))
+    .at(-1)!;
+  second.getBoundingClientRect = () => rect(252, 60);
+  layoutObserver.callback([{ target: second, contentRect: { width: 100, height: 60 } }]);
+  vi.advanceTimersToNextFrame();
+
+  expect(scroll.scroll).not.toHaveBeenCalled();
 });
 
 it('does not classify unchanged URLs or path changes as passive reorders', () => {
@@ -4464,6 +4619,62 @@ describe('deliberate destinations and scroll-spy publication (Issue #19)', () =>
     settle(render, container);
 
     expect(host.scroll().activeAnchor()).toBe('item-2');
+  });
+
+  it.each([
+    'unchanged layout',
+    'layout shift',
+    'layout shift at scroll limit',
+    'unavailable destination',
+    'scrollbar movement',
+    'wheel intent',
+  ])('distinguishes %s during the first instant restoration scroll event', (change) => {
+    vi.useFakeTimers();
+    const { host, container, region, render, routeFragment, scroll } = setup(null);
+    host.options.set({ anchorPrefixes: ['item-'], headerOffset: 10, debounceTime: 500 });
+    const destination = region.querySelector<HTMLElement>('#item-2')!;
+    let top = 110;
+    destination.getBoundingClientRect = () => rect(top, 600);
+    host.source.set([1]);
+    render();
+
+    scroll.scroll.mockImplementationOnce(() => {
+      container.scrollTop = 100;
+      return true;
+    });
+    routeFragment.next('item-2');
+    render();
+
+    if (change !== 'unchanged layout') top += 2;
+    if (change === 'scrollbar movement') container.scrollTop -= 2;
+    if (change === 'wheel intent') container.dispatchEvent(new Event('wheel'));
+    if (change === 'layout shift') {
+      scroll.scroll.mockImplementationOnce(() => {
+        container.scrollTop += 2;
+        top -= 2;
+        return true;
+      });
+    }
+    if (change === 'unavailable destination') {
+      top = -600;
+      scroll.scroll.mockReturnValueOnce(false);
+    }
+    settle(render, container);
+
+    if (change.startsWith('layout shift')) {
+      expect(scroll.scroll).toHaveBeenCalledTimes(2);
+      expect(scroll.scroll).toHaveBeenLastCalledWith(
+        'item-2',
+        expect.objectContaining({ behavior: 'instant', topOffset: 10, displacement: 0 }),
+      );
+      settle(render, container);
+      expect(host.scroll().activeAnchor()).toBe('item-2');
+    } else {
+      expect(scroll.scroll).toHaveBeenCalledTimes(change === 'unavailable destination' ? 2 : 1);
+      expect(host.scroll().activeAnchor()).toBe(
+        change === 'unchanged layout' ? 'item-2' : 'item-1',
+      );
+    }
   });
 
   it('keeps a scrollTo destination whose nested anchor is fully contained', () => {

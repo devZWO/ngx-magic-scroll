@@ -1,5 +1,11 @@
 # Changelog
 
+## Release v1.5.2 (2026-12-06)
+
+### Bug Fixes & Behavioral Changes
+
+- Preserve the requested section fragment, query parameters, and history entry during native same-document smooth scrolling ([#34](https://github.com/devZWO/ngx-magic-scroll/issues/34)). The animation aligns the section below the sticky header without letting the scroll spy replace its fragment with a nested anchor. Newer navigation and subsequent user scrolling still update the fragment normally.
+
 ## Release v1.5.1 (2026-12-05)
 
 ### Bug Fixes & Behavioral Changes
