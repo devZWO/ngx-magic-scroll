@@ -155,6 +155,8 @@ For query-backed sorting, let the application choose between no correction and a
 
 After a successful external fragment navigation, `MagicScrollDirective` restores the target using `behavior.restoration`. Back/Forward also restores a target when the fragment is unchanged, for example when returning to a different sort order. Imperative query-only changes on the same route do not restore the fragment; see the [responsive grid recipe](../../recipes/responsive-grid/) for passive sorting.
 
+When a same-document fragment change targets an element natively and the scroll container uses CSS `scroll-behavior: smooth`, the directive redirects that animation to the reading line instead of interrupting it with an instant jump. A newer fragment destination can redirect the same animation. Outside an active native animation, ordinary router links continue to use `behavior.restoration`.
+
 To prevent feedback loops between user-driven router navigations and the automatic scroll-spy, the library uses internal origin discrimination:
 
 ```mermaid
