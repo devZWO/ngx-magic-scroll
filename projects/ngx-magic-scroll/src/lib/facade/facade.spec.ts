@@ -699,6 +699,61 @@ it('retargets native smooth scrolling until the newest route destination settles
   );
 });
 
+it.each(['active', 'settled', 'cancelled'])(
+  'restores the latest queued destination when native smooth scrolling is %s',
+  (animation) => {
+    vi.useFakeTimers();
+    const { host, container, region, render, scroll, router } = setup(null);
+    host.source.set([1]);
+    render();
+    container.scrollTop = 100;
+    container.style.scrollBehavior = 'smooth';
+    const nativeTarget = region.querySelector('#item-2');
+    const query = document.querySelector.bind(document);
+    vi.spyOn(document, 'querySelector').mockImplementation((selector) =>
+      selector === ':target' ? nativeTarget : query(selector),
+    );
+    const navigate = (id: number, url: string, trigger = 'imperative') => {
+      router.setNavigation({}, trigger, id);
+      router.url = url;
+      router.events.next(new NavigationEnd(id, url, url));
+      render();
+    };
+
+    navigate(1, '/test?query=1#item-2', 'hashchange');
+    expect(scroll.scroll).toHaveBeenLastCalledWith(
+      'item-2',
+      expect.objectContaining({ behavior: 'auto' }),
+    );
+    scroll.scroll.mockClear();
+
+    host.source.set(undefined);
+    navigate(2, '/test?query=1#item-1');
+    if (animation === 'cancelled') container.dispatchEvent(new Event('wheel'));
+    navigate(3, '/test?query=1#other');
+    if (animation !== 'cancelled') {
+      container.scrollTop += 10;
+      container.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(500);
+      render();
+    }
+    if (animation === 'settled') container.dispatchEvent(new Event('scrollend'));
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+    expect(scroll.scroll).not.toHaveBeenCalled();
+    expect(host.scroll().restorationStatus()).toMatchObject({
+      state: 'pending',
+      destination: 'other',
+    });
+
+    host.source.set([2]);
+    render();
+    expect(scroll.scroll).toHaveBeenCalledExactlyOnceWith(
+      'other',
+      expect.objectContaining({ behavior: animation === 'active' ? 'auto' : 'instant' }),
+    );
+  },
+);
+
 it.each([
   { trigger: 'popstate', css: 'auto', url: '/test?query=1#item-2', matches: true },
   { trigger: 'popstate', css: 'smooth', url: '/test?query=1#item-2', matches: false },
@@ -4619,6 +4674,34 @@ describe('deliberate destinations and scroll-spy publication (Issue #19)', () =>
     settle(render, container);
 
     expect(host.scroll().activeAnchor()).toBe('item-2');
+  });
+
+  it('preserves the achieved displacement of a clamped restoration on resize', () => {
+    vi.useFakeTimers();
+    const { host, container, region, render, scroll, router } = setup('item-2');
+    host.options.set({ anchorPrefixes: ['item-'], preserveOnResize: true, headerOffset: 10 });
+    Object.defineProperty(container, 'scrollHeight', { configurable: true, value: 600 });
+    const destination = region.querySelector<HTMLElement>('#item-2')!;
+    destination.getBoundingClientRect = () => rect(410 - container.scrollTop);
+    scroll.scroll.mockImplementationOnce(() => {
+      container.scrollTop = container.scrollHeight - container.clientHeight;
+      return true;
+    });
+    host.source.set([1]);
+    render();
+    settle(render, container);
+    expect(scroll.scroll).toHaveBeenCalledTimes(1);
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+    // A larger scroll range now makes alignment possible, but the reading position must stay put.
+    Object.defineProperty(container, 'clientHeight', { configurable: true, value: 300 });
+    window.dispatchEvent(new Event('resize'));
+    vi.advanceTimersToNextFrame();
+    expect(scroll.scroll).toHaveBeenCalledTimes(2);
+    expect(scroll.scroll).toHaveBeenLastCalledWith(
+      'item-2',
+      expect.objectContaining({ behavior: 'instant', displacement: 200 }),
+    );
   });
 
   it.each([

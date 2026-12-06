@@ -288,7 +288,7 @@ export class MagicScrollDirective {
     readonly scrollTop: number;
     readonly realign: boolean;
   };
-  private pendingNativeScroll?: 'fragment' | 'retarget';
+  private pendingBrowserFragmentNavigation = false;
 
   /** Active {@link suspendPublication} holds; URL publication is skipped while greater than zero. */
   private publicationSuspensions = 0;
@@ -709,13 +709,9 @@ export class MagicScrollDirective {
     this.stickyDestination = null;
     this.cancelScheduledFocus();
     this.cancelLayoutPreservation();
-    this.pendingNativeScroll =
-      this.smoothNavigation === 'native-fragment'
-        ? 'retarget'
-        : browserFragmentNavigation
-          ? 'fragment'
-          : undefined;
-    this.cancelSmoothNavigation();
+    // Keep tracking a native animation while a newer destination waits for data or DOM.
+    if (!target || this.smoothNavigation !== 'native-fragment') this.cancelSmoothNavigation();
+    this.pendingBrowserFragmentNavigation = browserFragmentNavigation;
     this.pendingLayoutPreservation = false;
     this.savedDisplacement = 0;
     this.userInterrupted = false;
@@ -938,8 +934,8 @@ export class MagicScrollDirective {
     const restorationRevision = this.restorationStatusState().revision;
     const targetEl = this.anchors().find((el) => el.id === clean);
     const retargetNativeScroll =
-      (this.pendingNativeScroll === 'retarget' ||
-        (this.pendingNativeScroll === 'fragment' &&
+      (this.smoothNavigation === 'native-fragment' ||
+        (this.pendingBrowserFragmentNavigation &&
           targetEl?.contains(this.document.querySelector(':target')) === true)) &&
       this.hasSmoothScrollBehavior('auto');
     if (retargetNativeScroll && behavior === 'instant') {
@@ -955,6 +951,10 @@ export class MagicScrollDirective {
       this.scrollable() ?? this.document.scrollingElement ?? this.document.documentElement;
     const previousScrollTop = scrollable.scrollTop;
     if (this.execute(this.pendingDestination, { behavior, displacement: 0 })) {
+      if (!isSmooth) {
+        this.cancelSmoothNavigation();
+        this.pendingLayoutPreservation = false;
+      }
       this.pendingReset.set(null);
       this.discardPendingPublication();
       this.completeRestoration(clean, restorationRevision);
@@ -965,7 +965,6 @@ export class MagicScrollDirective {
       }
       this.savedDisplacement = 0;
       this.pendingDestination = null;
-      this.pendingNativeScroll = undefined;
       this.cancelDestinationRetry();
       if (retargetNativeScroll && !willScroll) {
         // Cancel the native animation even if ScrollService had nothing to do. Its last frame
@@ -1700,6 +1699,7 @@ export class MagicScrollDirective {
         }
       }
     }
+    this.updateSavedDisplacement(destination);
     return true;
   }
 
@@ -1710,6 +1710,7 @@ export class MagicScrollDirective {
   private readonly onScroll = () => {
     if (!this.initialized || this.pendingReset() || this.layoutCorrectionFrameId !== undefined)
       return;
+    if (this.smoothNavigation === 'native-fragment' && this.pendingDestination) return;
     if (this.consumeRestorationScroll()) return;
     const reveal = this.revealScroll;
     if (reveal) {
@@ -1768,7 +1769,12 @@ export class MagicScrollDirective {
    * at the settled destination and processing any deferred layout preservation requests.
    */
   private endSmoothNavigation(): void {
+    const awaitingRetarget = this.smoothNavigation === 'native-fragment' && this.pendingDestination;
     this.cancelSmoothNavigation();
+    if (awaitingRetarget) {
+      this.pendingLayoutPreservation = false;
+      return;
+    }
     if (this.stickyDestination) {
       this.holdDestination(this.stickyDestination);
     }
@@ -1795,5 +1801,6 @@ export class MagicScrollDirective {
     clearTimeout(this.smoothNavTimeoutTimer);
     this.smoothNavTimeoutTimer = undefined;
     this.smoothNavigation = undefined;
+    this.pendingBrowserFragmentNavigation = false;
   }
 }

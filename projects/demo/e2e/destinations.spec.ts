@@ -258,10 +258,10 @@ test('realigns to the measured sticky offset and leaves an immediate next naviga
   const distanceToReadingLine = (id: string) =>
     page
       .locator(`#${id}`)
-      .evaluate((el, offset) => el.getBoundingClientRect().top - offset, readingLine);
+      .evaluate((el, offset) => Math.abs(el.getBoundingClientRect().top - offset), readingLine);
 
   await page.goto(`${base}#${nested}`);
-  await expect.poll(() => distanceToReadingLine(nested)).toBeCloseTo(0, 0);
+  await expect.poll(() => distanceToReadingLine(nested)).toBeLessThan(1);
   await layout.evaluate(
     (el, { section, next, readingLine }) => {
       const target = document.getElementById(section)!;
@@ -270,7 +270,10 @@ test('realigns to the measured sticky offset and leaves an immediate next naviga
       const onScroll = () => {
         if (!location.hash.endsWith(`#${section}`)) return;
         if (!el.hasAttribute('data-shifted')) {
+          const before = target.getBoundingClientRect().top;
           preceding.style.minHeight = `${preceding.getBoundingClientRect().height + 2}px`;
+          el.setAttribute('data-initial-offset', String(before));
+          el.setAttribute('data-layout-shift', String(target.getBoundingClientRect().top - before));
           el.setAttribute('data-shifted', '');
         } else if (Math.abs(target.getBoundingClientRect().top - readingLine) < 1) {
           document.removeEventListener('scroll', onScroll, true);
@@ -283,14 +286,19 @@ test('realigns to the measured sticky offset and leaves an immediate next naviga
     { section, next, readingLine },
   );
   await page.goto(`${base}#${section}`);
+  await expect(layout).toHaveAttribute('data-layout-shift', '2');
   await expect(layout).toHaveAttribute('data-realized-offset', /.+/);
-  expect(Number(await layout.getAttribute('data-realized-offset'))).toBeCloseTo(readingLine, 0);
+  const initialOffset = Number(await layout.getAttribute('data-initial-offset'));
+  const realizedOffset = Number(await layout.getAttribute('data-realized-offset'));
+  // Check the library's alignment tolerance separately from the exact correction of the shift.
+  expect(Math.abs(realizedOffset - readingLine)).toBeLessThan(1);
+  expect(realizedOffset).toBe(initialOffset);
   await expect(page).toHaveURL(next);
-  await expect.poll(() => distanceToReadingLine('projekt-9')).toBeCloseTo(0, 0);
+  await expect.poll(() => distanceToReadingLine('projekt-9')).toBeLessThan(1);
   const state = await page.evaluate(() => JSON.stringify(history.state));
   await page.waitForTimeout(SETTLE);
   await expect(page).toHaveURL(next);
-  await expect.poll(() => distanceToReadingLine('projekt-9')).toBeCloseTo(0, 0);
+  await expect.poll(() => distanceToReadingLine('projekt-9')).toBeLessThan(1);
   expect(await page.evaluate(() => JSON.stringify(history.state))).toBe(state);
 
   await page.goBack();
