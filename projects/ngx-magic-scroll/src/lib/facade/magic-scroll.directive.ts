@@ -315,7 +315,7 @@ export class MagicScrollDirective {
   private retryTimeoutTimer?: ReturnType<typeof setTimeout>;
   /** Handle for the active coalesced requestAnimationFrame layout correction. */
   private layoutCorrectionFrameId?: number;
-  private passiveReorderLayoutSettlement?: 'awaiting-observer' | number;
+  private passiveReorderLayoutSettlement?: 'awaiting-observer' | (() => void);
   /** Cleanups for elements given temporary tabindex="-1" to restore DOM state on blur or directive destruction. */
   private readonly temporaryTabindexCleanups = new Set<() => void>();
   /** Target element pending focus transfer after smooth scroll completion. */
@@ -1286,19 +1286,26 @@ export class MagicScrollDirective {
 
   private schedulePassiveReorderLayoutSettlement(): void {
     this.cancelPassiveReorderLayoutSettlement();
-    // ResizeObserver runs after animation frame callbacks. Leave a full render cycle for
-    // late content changes after observation resumes, and restart it on each resize.
-    this.passiveReorderLayoutSettlement = window.requestAnimationFrame(() => {
-      this.passiveReorderLayoutSettlement = window.requestAnimationFrame(() => {
-        this.passiveReorderLayoutSettlement = undefined;
-        this.onScroll();
+    const scheduleFrame = (callback: FrameRequestCallback) => {
+      const frameId = window.requestAnimationFrame(callback);
+      this.passiveReorderLayoutSettlement = () => window.cancelAnimationFrame(frameId);
+    };
+    scheduleFrame(() => {
+      scheduleFrame(() => {
+        // Release in a task after rendering so ResizeObserver can still restart settlement
+        // for changes made by later callbacks in this frame.
+        const timerId = window.setTimeout(() => {
+          this.passiveReorderLayoutSettlement = undefined;
+          this.onScroll();
+        }, 0);
+        this.passiveReorderLayoutSettlement = () => window.clearTimeout(timerId);
       });
     });
   }
 
   private cancelPassiveReorderLayoutSettlement(): void {
-    if (typeof this.passiveReorderLayoutSettlement === 'number') {
-      window.cancelAnimationFrame(this.passiveReorderLayoutSettlement);
+    if (typeof this.passiveReorderLayoutSettlement === 'function') {
+      this.passiveReorderLayoutSettlement();
     }
     this.passiveReorderLayoutSettlement = undefined;
   }
