@@ -1,5 +1,11 @@
 # Changelog
 
+## Release v1.5.3 (2026-12-06)
+
+### Bug Fixes & Behavioral Changes
+
+- Prevent unwanted scroll jumps from late layout changes after a passive sort, even when `preserveOnLayoutChange` has been re-enabled ([#35](https://github.com/devZWO/ngx-magic-scroll/issues/35)). The sort leaves focus unchanged, and layout preservation resumes for subsequent unrelated changes once the layout settles.
+
 ## Release v1.5.2 (2026-12-06)
 
 ### Bug Fixes & Behavioral Changes

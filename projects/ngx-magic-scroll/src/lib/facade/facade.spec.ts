@@ -862,10 +862,9 @@ it('remeasures a passively sorted region after asynchronous DOM updates without 
   expect(host.scroll().activeAnchor()).toBe('item-2');
 });
 
-// Re-enable once late sort reflows no longer trigger a scroll correction.
-it.skip('does not scroll on a late layout change from a passive sort after preservation is reenabled', async () => {
+it('does not scroll on a late layout change from a passive sort after preservation is reenabled', async () => {
   vi.useFakeTimers();
-  const { host, region, render, scroll, router } = setup('item-1');
+  const { host, container, region, render, scroll, router } = setup('item-1');
   const normalOptions = {
     anchorPrefixes: ['item-'],
     preserveOnLayoutChange: true,
@@ -875,6 +874,9 @@ it.skip('does not scroll on a late layout change from a passive sort after prese
   host.source.set([1, 2]);
   render();
   scroll.scroll.mockClear();
+  const button = document.createElement('button');
+  region.prepend(button);
+  button.focus();
 
   host.options.set({
     ...normalOptions,
@@ -905,11 +907,29 @@ it.skip('does not scroll on a late layout change from a passive sort after prese
   const layoutObserver = Observer.instances
     .filter((observer) => observer.observe.mock.calls.some(([element]) => element === second))
     .at(-1)!;
+  vi.advanceTimersToNextFrame();
   second.getBoundingClientRect = () => rect(252, 60);
   layoutObserver.callback([{ target: second, contentRect: { width: 100, height: 60 } }]);
   vi.advanceTimersToNextFrame();
 
   expect(scroll.scroll).not.toHaveBeenCalled();
+  second.getBoundingClientRect = () => rect(260, 70);
+  layoutObserver.callback([{ target: second, contentRect: { width: 100, height: 70 } }]);
+  vi.advanceTimersToNextFrame();
+  vi.advanceTimersToNextFrame();
+
+  expect(scroll.scroll).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(button);
+
+  second.getBoundingClientRect = () => rect(300, 80);
+  layoutObserver.callback([{ target: second, contentRect: { width: 100, height: 80 } }]);
+  vi.advanceTimersToNextFrame();
+
+  expect(scroll.scroll).toHaveBeenCalledExactlyOnceWith(
+    'item-2',
+    expect.objectContaining({ behavior: 'instant', displacement: 160, scrollable: container }),
+  );
+  expect(document.activeElement).toBe(button);
 });
 
 it('does not classify unchanged URLs or path changes as passive reorders', () => {
