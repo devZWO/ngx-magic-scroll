@@ -315,6 +315,7 @@ export class MagicScrollDirective {
   private retryTimeoutTimer?: ReturnType<typeof setTimeout>;
   /** Handle for the active coalesced requestAnimationFrame layout correction. */
   private layoutCorrectionFrameId?: number;
+  private passiveReorderLayoutSettlement?: 'awaiting-observer' | (() => void);
   /** Cleanups for elements given temporary tabindex="-1" to restore DOM state on blur or directive destruction. */
   private readonly temporaryTabindexCleanups = new Set<() => void>();
   /** Target element pending focus transfer after smooth scroll completion. */
@@ -398,6 +399,7 @@ export class MagicScrollDirective {
         if (queryChanged && router.serializeUrl(before) === router.serializeUrl(after)) {
           this.prepareRouteDestination(null);
           this.passiveReorder.set(true);
+          this.passiveReorderLayoutSettlement = 'awaiting-observer';
           this.navigationRevision.set(event.id);
         }
       }
@@ -415,6 +417,7 @@ export class MagicScrollDirective {
       this.cancelDestinationRetry();
       this.cancelScheduledFocus();
       this.cancelLayoutPreservation();
+      this.cancelPassiveReorderLayoutSettlement();
       this.cancelSmoothNavigation();
       for (const cleanup of this.temporaryTabindexCleanups) {
         cleanup();
@@ -482,7 +485,12 @@ export class MagicScrollDirective {
             }
           }
           if (hasRealChange) {
-            this.scheduleLayoutPreservation();
+            if (this.passiveReorderLayoutSettlement === undefined) {
+              this.scheduleLayoutPreservation();
+            } else {
+              this.onScroll();
+              this.schedulePassiveReorderLayoutSettlement();
+            }
           }
         });
 
@@ -491,6 +499,9 @@ export class MagicScrollDirective {
         for (const anchor of this.anchors()) {
           measureAndStore(anchor);
           observer.observe(anchor);
+        }
+        if (this.passiveReorderLayoutSettlement !== undefined) {
+          this.schedulePassiveReorderLayoutSettlement();
         }
 
         onCleanup(() => {
@@ -703,6 +714,7 @@ export class MagicScrollDirective {
 
   private prepareRouteDestination(target: string | null, browserFragmentNavigation = false): void {
     this.passiveReorder.set(false);
+    this.cancelPassiveReorderLayoutSettlement();
     this.discardPendingPublication();
     this.prepareRevealForNavigation();
     this.restorationScroll = undefined;
@@ -897,6 +909,7 @@ export class MagicScrollDirective {
     if (executed) {
       this.pendingReset.set(null);
       this.passiveReorder.set(false);
+      this.cancelPassiveReorderLayoutSettlement();
       this.beginRestoration(clean);
       this.completeRestoration(clean, this.restorationRevision);
       this.liveAnchor.set(clean);
@@ -1269,6 +1282,32 @@ export class MagicScrollDirective {
       window.cancelAnimationFrame(this.layoutCorrectionFrameId);
       this.layoutCorrectionFrameId = undefined;
     }
+  }
+
+  private schedulePassiveReorderLayoutSettlement(): void {
+    this.cancelPassiveReorderLayoutSettlement();
+    const scheduleFrame = (callback: FrameRequestCallback) => {
+      const frameId = window.requestAnimationFrame(callback);
+      this.passiveReorderLayoutSettlement = () => window.cancelAnimationFrame(frameId);
+    };
+    scheduleFrame(() => {
+      scheduleFrame(() => {
+        // Release in a task after rendering so ResizeObserver can still restart settlement
+        // for changes made by later callbacks in this frame.
+        const timerId = window.setTimeout(() => {
+          this.passiveReorderLayoutSettlement = undefined;
+          this.onScroll();
+        }, 0);
+        this.passiveReorderLayoutSettlement = () => window.clearTimeout(timerId);
+      });
+    });
+  }
+
+  private cancelPassiveReorderLayoutSettlement(): void {
+    if (typeof this.passiveReorderLayoutSettlement === 'function') {
+      this.passiveReorderLayoutSettlement();
+    }
+    this.passiveReorderLayoutSettlement = undefined;
   }
 
   /**

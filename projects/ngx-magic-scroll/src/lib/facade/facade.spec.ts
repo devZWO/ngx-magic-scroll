@@ -862,10 +862,9 @@ it('remeasures a passively sorted region after asynchronous DOM updates without 
   expect(host.scroll().activeAnchor()).toBe('item-2');
 });
 
-// Re-enable once late sort reflows no longer trigger a scroll correction.
-it.skip('does not scroll on a late layout change from a passive sort after preservation is reenabled', async () => {
+it('does not scroll on a late layout change from a passive sort after preservation is reenabled', async () => {
   vi.useFakeTimers();
-  const { host, region, render, scroll, router } = setup('item-1');
+  const { host, container, region, render, scroll, router } = setup('item-1');
   const normalOptions = {
     anchorPrefixes: ['item-'],
     preserveOnLayoutChange: true,
@@ -875,6 +874,9 @@ it.skip('does not scroll on a late layout change from a passive sort after prese
   host.source.set([1, 2]);
   render();
   scroll.scroll.mockClear();
+  const button = document.createElement('button');
+  region.prepend(button);
+  button.focus();
 
   host.options.set({
     ...normalOptions,
@@ -905,12 +907,73 @@ it.skip('does not scroll on a late layout change from a passive sort after prese
   const layoutObserver = Observer.instances
     .filter((observer) => observer.observe.mock.calls.some(([element]) => element === second))
     .at(-1)!;
-  second.getBoundingClientRect = () => rect(252, 60);
-  layoutObserver.callback([{ target: second, contentRect: { width: 100, height: 60 } }]);
+  const deliverLateResize = (top: number, height: number) => {
+    vi.advanceTimersToNextFrame();
+    // Register after the settlement callback so the DOM changes later in the same frame.
+    window.requestAnimationFrame(() => {
+      second.getBoundingClientRect = () => rect(top, height);
+    });
+    vi.advanceTimersToNextFrame();
+    // ResizeObserver delivers after all animation frame callbacks have run.
+    layoutObserver.callback([{ target: second, contentRect: { width: 100, height } }]);
+  };
+
+  deliverLateResize(252, 60);
   vi.advanceTimersToNextFrame();
 
   expect(scroll.scroll).not.toHaveBeenCalled();
+  second.getBoundingClientRect = () => rect(260, 70);
+  layoutObserver.callback([{ target: second, contentRect: { width: 100, height: 70 } }]);
+  vi.advanceTimersToNextFrame();
+  vi.advanceTimersToNextFrame();
+  vi.advanceTimersByTime(1);
+
+  expect(scroll.scroll).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(button);
+
+  second.getBoundingClientRect = () => rect(300, 80);
+  layoutObserver.callback([{ target: second, contentRect: { width: 100, height: 80 } }]);
+  vi.advanceTimersToNextFrame();
+
+  expect(scroll.scroll).toHaveBeenCalledExactlyOnceWith(
+    'item-2',
+    expect.objectContaining({ behavior: 'instant', displacement: 160, scrollable: container }),
+  );
+  expect(document.activeElement).toBe(button);
 });
+
+it.each(['navigation', 'destruction'])(
+  'cancels the pending passive-sort release task on %s',
+  (reason) => {
+    vi.useFakeTimers();
+    const { fixture, host, render, router } = setup('item-1');
+    const end = (id: number, url: string) => {
+      router.setNavigation({}, 'imperative', id);
+      router.events.next(new NavigationEnd(id, url, url));
+    };
+
+    host.options.set({ restoreOnDataChange: false, preserveOnLayoutChange: false });
+    host.source.set([1, 2]);
+    render();
+    end(1, '/test?query=1&sort=descending#item-1');
+    host.options.set({ preserveOnLayoutChange: true });
+    render();
+
+    vi.advanceTimersToNextFrame();
+    const scheduleRelease = vi.spyOn(window, 'setTimeout');
+    vi.advanceTimersToNextFrame();
+    expect(scheduleRelease).toHaveBeenCalledExactlyOnceWith(expect.any(Function), 0);
+
+    const cancelRelease = vi.spyOn(window, 'clearTimeout');
+    if (reason === 'navigation') {
+      end(2, '/test?query=1&sort=descending#item-2');
+    } else {
+      fixture.destroy();
+    }
+
+    expect(cancelRelease).toHaveBeenCalledWith(scheduleRelease.mock.results[0].value);
+  },
+);
 
 it('does not classify unchanged URLs or path changes as passive reorders', () => {
   const { host, render, router, scroll } = setup('item-1');
