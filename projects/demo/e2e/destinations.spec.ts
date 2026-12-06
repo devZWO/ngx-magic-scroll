@@ -362,11 +362,13 @@ async function traceNativeLayout(
     };
 
     let shifted = false;
+    let yBeforeLayout = startY;
     let resizeDelivered = false;
     let moving = false;
     let endedAt: number | undefined;
     const grow = () => {
       const before = record('layout:before');
+      yBeforeLayout = before.y;
       preceding.style.minHeight = `${height + 350}px`;
       shifted = true;
       const after = record('layout:after');
@@ -419,6 +421,7 @@ async function traceNativeLayout(
       } else {
         const settled = record('settled');
         anchor.dataset['layoutFinalTop'] = String(settled.top);
+        anchor.dataset['layoutScrollDelta'] = String(settled.y - yBeforeLayout);
       }
     };
     record('ready');
@@ -448,11 +451,18 @@ for (const phase of ['during', 'after'] as const) {
         await requestSection();
         await expect(target).toHaveAttribute('data-layout-shift', '350');
         await expect(target).toHaveAttribute('data-layout-final-top', /.+/);
-        expect.soft(new URL(page.url()).hash).toBe(sectionUrl.slice(1));
-        expect(Number(await target.getAttribute('data-layout-final-top'))).toBeCloseTo(
-          readingLine,
-          0,
-        );
+        await test.step('Check the final scroll position', async () => {
+          const finalTop = Number(await target.getAttribute('data-layout-final-top'));
+          if (phase === 'after' && !preserve) {
+            await expect.soft(target).toHaveAttribute('data-layout-scroll-delta', '0');
+            expect.soft(finalTop).toBeCloseTo(readingLine + 350, 0);
+          } else {
+            expect.soft(finalTop).toBeCloseTo(readingLine, 0);
+          }
+        });
+        await test.step('Check that the requested section fragment stays in the URL', () => {
+          expect(new URL(page.url()).hash).toBe(sectionUrl.slice(1));
+        });
       } finally {
         const trace: unknown = JSON.parse((await target.getAttribute('data-layout-trace')) ?? '[]');
         await testInfo.attach('layout-timeline', {

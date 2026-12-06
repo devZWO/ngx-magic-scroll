@@ -1,8 +1,25 @@
-import { expect } from '@playwright/test';
-import { test, aligned, atOffset, placeAnchor } from './fixtures';
+import { expect, type Page } from '@playwright/test';
+import { test, aligned, atOffset, pausePageClock, placeAnchor } from './fixtures';
 
 function demoRouteUrl(url: string): URL {
   return new URL(new URL(url).hash.slice(1), url);
+}
+
+const listLoadDelay = 1200;
+
+async function openPendingList(page: Page) {
+  await pausePageClock(page);
+  await page.goto(`/#/navigation?delay=${listLoadDelay}#eintrag-4`);
+
+  const loading = page.getByRole('status').filter({ hasText: 'Loading…' });
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(16);
+      return loading.isVisible();
+    })
+    .toBe(true);
+  await expect(page.locator('#eintrag-4')).not.toBeAttached();
+  return loading;
 }
 
 for (const { behavior, cssSmooth } of [
@@ -14,34 +31,60 @@ for (const { behavior, cssSmooth } of [
   test(`document ${behavior} scrolling (CSS smooth: ${cssSmooth}) has the expected animation and keeps the page stationary`, async ({
     page,
   }) => {
+    const offset = 20;
     await page.goto('/#/document');
     await page.getByText('Options', { exact: true }).click();
     await page.getByLabel('Scroll behavior').selectOption(behavior);
-    await page.getByLabel('Top offset').selectOption('20');
+    await page.getByLabel('Top offset').selectOption(String(offset));
     await page.getByText('Options', { exact: true }).click();
-    await page.locator('.viewport').evaluate((el, smooth) => {
+    const viewport = page.locator('.viewport');
+    await viewport.evaluate((el, smooth) => {
       el.style.scrollBehavior = smooth ? 'smooth' : 'auto';
     }, cssSmooth);
     // Keep the navigation and the viewport visible so Playwright need not scroll the page.
     await page.evaluate(() => window.scrollTo(0, 0));
     const outerPosition = await page.evaluate(() => window.scrollY);
-    const viewport = page.locator('.viewport');
-    const start = await viewport.evaluate((el) => {
-      const samples: number[] = [];
-      el.addEventListener('scroll', () => samples.push(el.scrollTop));
-      el.addEventListener(
-        'scrollend',
-        () => el.setAttribute('data-scroll-samples', JSON.stringify(samples)),
-        { once: true },
+    const action = page.getByRole('button', { name: 'kapitel-4', exact: true });
+    await action.evaluate((button, topOffset) => {
+      const scroller = document.querySelector<HTMLElement>('.viewport')!;
+      const anchor = document.querySelector('#kapitel-4')!;
+      // Start sampling before the click handler, not during earlier setup scrolls.
+      button.addEventListener(
+        'click',
+        () => {
+          const start = scroller.scrollTop;
+          const target =
+            start +
+            anchor.getBoundingClientRect().top -
+            scroller.getBoundingClientRect().top -
+            scroller.clientTop -
+            topOffset;
+          const samples = [start];
+          const sample = () => {
+            samples.push(scroller.scrollTop);
+            frame = requestAnimationFrame(sample);
+          };
+          let frame = requestAnimationFrame(sample);
+          const onScrollEnd = () => {
+            if (scroller.scrollTop === start || Math.abs(scroller.scrollTop - target) >= 2) return;
+            cancelAnimationFrame(frame);
+            scroller.removeEventListener('scrollend', onScrollEnd);
+            samples.push(scroller.scrollTop);
+            scroller.dataset['scrollSamples'] = samples.join(',');
+          };
+          scroller.addEventListener('scrollend', onScrollEnd);
+        },
+        { capture: true, once: true },
       );
-      return el.scrollTop;
-    });
-    await page.getByRole('button', { name: 'kapitel-4', exact: true }).click();
-    await expect(viewport).toHaveAttribute('data-scroll-samples', /\[\d/);
-    await atOffset(page, '#kapitel-4', '.viewport', 20);
+    }, offset);
+    await action.click();
+    await atOffset(page, '#kapitel-4', '.viewport', offset);
+    await expect(viewport).toHaveAttribute('data-scroll-samples', /,/);
     await expect(page).toHaveURL(/#kapitel-4$/);
-    const target = await viewport.evaluate((el) => el.scrollTop);
-    const samples: number[] = JSON.parse((await viewport.getAttribute('data-scroll-samples'))!);
+    const samples = (await viewport.getAttribute('data-scroll-samples'))!.split(',').map(Number);
+    const [start] = samples;
+    const target = samples[samples.length - 1];
+    expect(target).toBeGreaterThan(start);
     const intermediate = [...new Set(samples)].filter((value) => value > start && value < target);
     if (behavior === 'smooth' || (behavior === 'auto' && cssSmooth)) {
       expect(intermediate.length).toBeGreaterThan(1);
@@ -159,47 +202,77 @@ test('smooth focus transfer ignores a target removed before scroll completion', 
   await expect(action).toBeFocused();
 });
 
-test('visibility modes distinguish full visibility, each visible edge, hidden and oversized targets', async ({
-  page,
-}) => {
-  await page.goto('/#/document');
-  await page.getByText('Options', { exact: true }).click();
-  const target = page.locator('#kapitel-3');
-  const scenarios = [
-    { name: 'fully visible', top: 100, height: 280, skipped: ['top', 'full', 'always'] },
-    { name: 'only top visible', top: 350, height: 280, skipped: ['top', 'always'] },
-    { name: 'only bottom visible', top: -100, height: 280, skipped: ['always'] },
-    { name: 'below viewport', top: 500, height: 280, skipped: [] },
-    { name: 'above viewport', top: -350, height: 280, skipped: [] },
-    { name: 'both edges outside viewport', top: -50, height: 600, skipped: [] },
-  ];
-  for (const scenario of scenarios) {
-    for (const mode of ['none', 'top', 'full', 'always']) {
-      await test.step(`${scenario.name}, mode ${mode}`, async () => {
-        await page.getByLabel('Skip scrolling').selectOption(mode);
-        await target.evaluate(
-          (el, height) => (el.style.minHeight = `${height}px`),
-          scenario.height,
-        );
-        await placeAnchor(page, '#kapitel-3', '.viewport', scenario.top);
-        const before = await page.locator('.viewport').evaluate((el) => el.scrollTop);
-        await page.getByRole('button', { name: 'kapitel-3', exact: true }).click();
-        if (scenario.skipped.includes(mode)) {
-          await expect(page.getByRole('status', { name: 'Scroll result' })).toContainText(
-            'skipped',
-          );
-          expect(await page.locator('.viewport').evaluate((el) => el.scrollTop)).toBe(before);
-        } else {
-          await expect(page.getByRole('status', { name: 'Scroll result' })).toHaveText(
-            'Scrolling initiated.',
-          );
-          await aligned(page, '#kapitel-3', '.viewport');
-          expect(await page.locator('.viewport').evaluate((el) => el.scrollTop)).not.toBe(before);
-        }
+for (const { name, top, height, edges, skipped } of [
+  {
+    name: 'fully visible',
+    top: 100,
+    height: 280,
+    edges: [true, true],
+    skipped: ['top', 'full', 'always'],
+  },
+  {
+    name: 'only top visible',
+    top: 350,
+    height: 280,
+    edges: [true, false],
+    skipped: ['top', 'always'],
+  },
+  {
+    name: 'only bottom visible',
+    top: -100,
+    height: 280,
+    edges: [false, true],
+    skipped: ['always'],
+  },
+  { name: 'below viewport', top: 500, height: 280, edges: [false, false], skipped: [] },
+  { name: 'above viewport', top: -350, height: 280, edges: [false, false], skipped: [] },
+  {
+    name: 'both edges outside viewport',
+    top: -50,
+    height: 600,
+    edges: [false, false],
+    skipped: [],
+  },
+]) {
+  for (const mode of ['none', 'top', 'full', 'always']) {
+    test(`visibility modes: ${name}, mode ${mode}`, async ({ page }) => {
+      await page.goto('/#/document');
+      const options = page.getByText('Options', { exact: true });
+      await options.click();
+      await page.getByLabel('Skip scrolling').selectOption(mode);
+      await options.click();
+
+      const viewport = page.locator('.viewport');
+      const target = page.locator('#kapitel-3');
+      await target.evaluate((el, size) => (el.style.minHeight = `${size}px`), height);
+      await placeAnchor(page, '#kapitel-3', '.viewport', top);
+      const { scrollTop, visibleEdges } = await viewport.evaluate((el) => {
+        const rect = el.querySelector('#kapitel-3')!.getBoundingClientRect();
+        const top = el.getBoundingClientRect().top + el.clientTop;
+        const bottom = top + el.clientHeight;
+        const isVisible = (edge: number) => edge >= top && edge <= bottom;
+        return {
+          scrollTop: el.scrollTop,
+          visibleEdges: [isVisible(rect.top), isVisible(rect.bottom)],
+        };
       });
-    }
+      expect(visibleEdges, 'Target edges visible inside the scrollport before clicking').toEqual(
+        edges,
+      );
+
+      await page.getByRole('button', { name: 'kapitel-3', exact: true }).click();
+      const result = page.getByRole('status', { name: 'Scroll result' });
+      if (skipped.includes(mode)) {
+        await expect(result).toContainText('skipped');
+        expect(await viewport.evaluate((el) => el.scrollTop)).toBe(scrollTop);
+      } else {
+        await expect(result).toHaveText('Scrolling initiated.');
+        await aligned(page, '#kapitel-3', '.viewport');
+        expect(await viewport.evaluate((el) => el.scrollTop)).not.toBe(scrollTop);
+      }
+    });
   }
-});
+}
 
 test('scroll spy debounces a burst, uses the final anchor and reacts to a changed delay', async ({
   page,
@@ -377,18 +450,26 @@ test('scrolling does not cancel navigation while the lazy route is loading', asy
 test('initial restoration waits for loading and does not repeat after a later reload', async ({
   page,
 }) => {
-  await page.goto('/#/navigation?delay=1200#eintrag-4');
-  await expect(page.locator('p[role="status"]')).toHaveText('Loading…');
-  await expect(page.locator('#eintrag-4')).not.toBeAttached();
+  const loading = await openPendingList(page);
   expect(await page.locator('.viewport').evaluate((el) => el.scrollTop)).toBe(0);
+
+  await page.clock.runFor(listLoadDelay + 100);
+  await expect(loading).toBeHidden();
   await aligned(page, '#eintrag-4', '.viewport');
   await placeAnchor(page, '#eintrag-6', '.viewport', 0);
-  await expect(page).toHaveURL(/#eintrag-6$/);
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(100);
+      return demoRouteUrl(page.url()).hash;
+    })
+    .toBe('#eintrag-6');
+
   await page.getByText('Loading behavior', { exact: true }).click();
-  await page.getByLabel('Loading delay (ms)').fill('300');
   await page.getByRole('button', { name: 'Reload list' }).click();
-  await expect(page.locator('p[role="status"]')).toHaveText('Loading…');
-  await expect(page.locator('p[role="status"]')).toBeHidden();
+  await page.clock.runFor(100);
+  await expect(loading).toBeVisible();
+  await page.clock.runFor(listLoadDelay + 100);
+  await expect(loading).toBeHidden();
   await aligned(page, '#eintrag-6', '.viewport');
   await expect(page).toHaveURL(/#eintrag-6$/);
 });
@@ -744,18 +825,23 @@ test('user wheel scrolling before delayed data readiness cancels initial restora
 test('user keyboard scrolling before delayed data readiness cancels initial restoration', async ({
   page,
 }) => {
-  await page.goto('/#/navigation?delay=1200#eintrag-4');
-  await expect(page.locator('p[role="status"]')).toHaveText('Loading…');
-  await page.locator('.viewport').focus();
-  await page.keyboard.press('ArrowDown');
-  await expect(page.locator('p[role="status"]')).toBeHidden();
-  await expect(page.locator('#eintrag-4')).toBeAttached();
-  await page.waitForTimeout(300);
-  const isAligned = await page.locator('#eintrag-4').evaluate((el) => {
-    const scroller = document.querySelector('.viewport')!;
-    return Math.abs(el.getBoundingClientRect().top - scroller.getBoundingClientRect().top) < 5;
+  const loading = await openPendingList(page);
+  const viewport = page.locator('.viewport');
+  const target = page.locator('#eintrag-4');
+  await viewport.evaluate((el) => {
+    el.tabIndex = 0;
+    el.focus({ preventScroll: true });
   });
-  expect(isAligned).toBe(false);
+  await expect(viewport).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(loading).toBeVisible();
+  await expect(target).not.toBeAttached();
+
+  await page.clock.runFor(listLoadDelay + 100);
+  await expect(loading).toBeHidden();
+  await expect(target).toBeAttached();
+  await expect(target).not.toBeInViewport();
+  expect(await viewport.evaluate((el) => el.scrollTop)).toBe(0);
 });
 
 test('typing inside form controls does not cancel pending initial restoration', async ({

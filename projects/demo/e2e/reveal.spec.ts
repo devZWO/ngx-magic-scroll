@@ -1,8 +1,9 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
-import { test } from './fixtures';
+import { pausePageClock, test } from './fixtures';
 
 const SETTLE = 900;
+const revealSpyDebounce = 500;
 const missingUrl = '/#/reveal?journey=missing&keep=yes#projekt-99';
 const returnUrl = '/#/reveal?journey=return&target=visible&keep=yes#skills';
 const headerReturnUrl = '/#/reveal?journey=return&target=header&keep=yes#skills';
@@ -65,16 +66,45 @@ test('missing project fallback retains its pending URL, query, history entry, an
   await page.evaluate(() =>
     history.replaceState({ ...history.state, revealSource: 'missing-project' }, ''),
   );
-  const historyState = await page.evaluate(() => history.state);
+  const { state: historyState, length: historyLength } = await page.evaluate(() => ({
+    state: history.state as unknown,
+    length: history.length,
+  }));
+  await pausePageClock(page);
   const documentPosition = await page.evaluate(() => window.scrollY);
-  await page.evaluate(() => window.scrollBy({ top: 80, behavior: 'instant' }));
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        document.addEventListener('scrollend', () => resolve(), { once: true });
+        window.scrollBy({ top: 80, behavior: 'instant' });
+      }),
+  );
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(documentPosition);
   await expect(page.getByLabel('Restoration state')).toHaveText('pending');
   await expect(page.getByLabel('Restoration destination')).toHaveText('projekt-99');
 
-  await page.getByRole('button', { name: 'Finish project lookup' }).click();
-  await expect(page.locator('#project-highlights')).toBeInViewport();
-  await page.waitForTimeout(SETTLE);
+  const highlights = page.locator('#project-highlights');
+  const lookup = page.getByRole('button', { name: 'Finish project lookup' });
+  await expect(highlights).not.toBeInViewport();
+  await lookup.evaluate((button) => {
+    button.addEventListener(
+      'click',
+      () => {
+        const before = window.scrollY;
+        const onScrollEnd = () => {
+          if (window.scrollY === before) return;
+          document.removeEventListener('scrollend', onScrollEnd);
+          button.setAttribute('data-reveal-scroll-end', 'true');
+        };
+        document.addEventListener('scrollend', onScrollEnd);
+      },
+      { capture: true, once: true },
+    );
+  });
+  await lookup.click();
+  await expect(highlights).toBeInViewport();
+  await expect(lookup).toHaveAttribute('data-reveal-scroll-end', 'true');
+  await page.clock.runFor(revealSpyDebounce + 32);
   await expect(page).toHaveURL(/keep=yes#projekt-99$/);
   await expect(page.getByLabel('Restoration state')).toHaveText('pending');
   await expect(page.getByLabel('Restoration destination')).toHaveText('projekt-99');
@@ -84,9 +114,11 @@ test('missing project fallback retains its pending URL, query, history entry, an
     .textContent();
   expect(JSON.parse(stateBeforeCorrection ?? 'null')).toEqual(historyState);
   expect(await page.evaluate(() => history.state)).toEqual(historyState);
+  expect(await page.evaluate(() => history.length)).toBe(historyLength);
 
+  await page.clock.resume();
   const routeAfterReveal = page.url();
-  await page.getByRole('button', { name: 'Finish project lookup' }).click();
+  await lookup.click();
   await expect(page.getByLabel('Project data state')).toHaveText('fallback shown once');
   await expect(page).toHaveURL(routeAfterReveal);
   expect(await page.evaluate(() => history.state)).toEqual(historyState);
@@ -131,7 +163,7 @@ test('a changed first reveal scroll event preserves the history entry and the ne
     history.replaceState({ ...history.state, revealSource: 'offset-regression' }, '');
     const state: unknown = history.state;
     const historyLength = history.length;
-    const scrollTo = scroller.scrollTo;
+    const scrollTo: (options: ScrollToOptions) => void = scroller.scrollTo;
     return new Promise<{
       state: unknown;
       historyLength: number;

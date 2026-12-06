@@ -10,7 +10,7 @@ pnpm run e2e:install:deps
 pnpm run e2e
 ```
 
-The suite runs in Chromium, Firefox and WebKit. The demo server uses port 4200 by default. Outside CI, Playwright can reuse an existing server, which must serve the current library and demo.
+The suite runs in Chromium, Firefox and WebKit. Playwright starts the demo at `http://127.0.0.1:4210` if it is not already running. Outside CI, Playwright reuses an existing server at that address, which must serve the current library and demo. In CI, Playwright always starts its own server.
 
 ## Verified behavior
 

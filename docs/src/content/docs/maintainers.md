@@ -38,7 +38,7 @@ pnpm install --frozen-lockfile
 pnpm start
 ```
 
-The Angular demo runs at `http://localhost:4200` and uses the library source directly, so library changes trigger a rebuild automatically. Use `pnpm docs:dev` to work on the documentation, or `pnpm lib:watch` to rebuild the publishable library package.
+The Angular demo runs at `http://127.0.0.1:4210` and uses the library source directly, so library changes trigger a rebuild automatically. Use `pnpm docs:dev` to work on the documentation, or `pnpm lib:watch` to rebuild the publishable library package.
 
 The workspace contains:
 

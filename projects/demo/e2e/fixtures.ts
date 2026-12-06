@@ -16,6 +16,12 @@ export const test = base.extend<{ runtimeErrors: void }>({
   ],
 });
 
+export async function pausePageClock(page: Page) {
+  const time = new Date('2025-01-01T00:00:00Z');
+  await page.clock.install({ time });
+  await page.clock.pauseAt(new Date(time.getTime() + 60_000));
+}
+
 export async function atOffset(page: Page, anchor: string, container: string, offset: number) {
   await expect
     .poll(() =>

@@ -69,7 +69,7 @@ pnpm start
 | `pnpm release:check`    | Run the complete local release validation               |
 | `pnpm format`           | Format workspace files                                  |
 
-Playwright starts the demo automatically. The scenarios check fragment synchronization, query parameter preservation, asynchronous restoration, browser back, reload, resize, drawer toggling and pagination. Library coverage is enforced at 100% per file for statements, branches, functions and lines.
+The local demo runs at `http://127.0.0.1:4210`. Playwright reuses it locally if it is already running and starts it automatically otherwise. The scenarios check fragment synchronization, query parameter preservation, asynchronous restoration, browser back, reload, resize, drawer toggling and pagination. Library coverage is enforced at 100% per file for statements, branches, functions and lines.
 
 ## Publishing
 
