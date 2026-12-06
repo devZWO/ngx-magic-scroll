@@ -6,6 +6,7 @@ if (process.argv.some((arg) => arg === '--project' || arg.startsWith('--project=
 
 const isCI = Boolean(process.env['CI']);
 const isAllBrowsers = isCI || Boolean(process.env['E2E_ALL_BROWSERS']);
+const demoUrl = 'http://127.0.0.1:4210';
 
 const allProjects = [
   { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
@@ -20,11 +21,11 @@ export default defineConfig({
   retries: isCI ? 2 : 0,
   workers: isCI ? 2 : undefined,
   reporter: [['list'], ['html', { open: 'never' }]],
-  use: { baseURL: 'http://127.0.0.1:4200', trace: 'retain-on-failure' },
+  use: { baseURL: demoUrl, trace: 'retain-on-failure' },
   projects: isAllBrowsers ? allProjects : [allProjects[0]],
   webServer: {
-    command: 'pnpm exec ng serve demo --host 127.0.0.1 --port 4200',
-    url: 'http://127.0.0.1:4200',
+    command: 'pnpm start',
+    url: demoUrl,
     reuseExistingServer: !isCI,
     timeout: 120_000,
   },
