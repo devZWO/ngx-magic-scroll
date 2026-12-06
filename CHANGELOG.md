@@ -1,5 +1,12 @@
 # Changelog
 
+## Release v1.5.4 (2026-12-06)
+
+### Bug Fixes & Behavioral Changes
+
+- Align the requested section below the sticky header when native same-document smooth scrolling finishes, even if content above the destination changes during the animation.
+- Cancel the in-progress scroll animation as soon as the user scrolls with the mouse wheel or starts a newer fragment navigation, so the old destination no longer pulls the viewport back.
+
 ## Release v1.5.3 (2026-12-06)
 
 ### Bug Fixes & Behavioral Changes

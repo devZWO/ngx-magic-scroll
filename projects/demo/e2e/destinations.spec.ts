@@ -99,7 +99,10 @@ test('keeps the section fragment when layout shifts before the first restoration
   expect(await page.evaluate(() => history.length)).toBe(entries + 1);
 });
 
-async function nativeSmoothFragment(page: Page, alreadyAligned = false) {
+async function nativeSmoothFragment(
+  page: Page,
+  { alreadyAligned = false, startAnchor = 'projekt-8-description' } = {},
+) {
   const base = '/#/master-detail?keep=yes';
   const section = 'projekt-8';
   const nested = 'projekt-8-description';
@@ -131,8 +134,8 @@ async function nativeSmoothFragment(page: Page, alreadyAligned = false) {
 
   const top = (id: string) =>
     page.locator(`#${id}`).evaluate((el) => el.getBoundingClientRect().top);
-  await page.goto(nestedUrl);
-  await expect.poll(() => top(nested)).toBeCloseTo(readingLine, 0);
+  await page.goto(`${base}#${startAnchor}`);
+  await expect.poll(() => top(startAnchor)).toBeCloseTo(readingLine, 0);
 
   const requestSection = () =>
     page.evaluate(
@@ -199,7 +202,9 @@ test('keeps the sticky offset when the native target is already aligned', async 
   test.skip(browserName !== 'chromium', 'Exercises the Chromium native fragment scroll race.');
   const { section, sectionUrl, readingLine, top, requestSection } = await nativeSmoothFragment(
     page,
-    true,
+    {
+      alreadyAligned: true,
+    },
   );
   expect(await top(section)).toBeCloseTo(readingLine, 0);
 
@@ -207,6 +212,335 @@ test('keeps the sticky offset when the native target is already aligned', async 
   await page.waitForTimeout(SETTLE);
   await expect(page).toHaveURL(sectionUrl);
   expect(await top(section)).toBeCloseTo(readingLine, 0);
+});
+
+test('keeps the sticky offset when content above the destination grows during a native smooth scroll', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'Exercises Chromium native fragment scrolling.');
+  const { section, sectionUrl, target, readingLine, top, requestSection } =
+    await nativeSmoothFragment(page, { startAnchor: 'projekt-1' });
+  await target.evaluate((anchor, offset) => {
+    const preceding = document.getElementById('projekt-7')!;
+    document.documentElement.style.overflowAnchor = 'none';
+    const growDuringScroll = () => {
+      const before = anchor.getBoundingClientRect().top;
+      if (before >= innerHeight || before <= offset + 10) return;
+      document.removeEventListener('scroll', growDuringScroll);
+      preceding.style.minHeight = `${preceding.getBoundingClientRect().height + 350}px`;
+      anchor.dataset['layoutShift'] = String(anchor.getBoundingClientRect().top - before);
+    };
+    document.addEventListener('scroll', growDuringScroll);
+  }, readingLine);
+
+  await requestSection();
+  await expect(target).toHaveAttribute('data-layout-shift', '350');
+  await expect.poll(() => top(section)).toBeCloseTo(readingLine, 0);
+  await expect(page).toHaveURL(sectionUrl);
+});
+
+type LayoutTraceEntry = {
+  event: string;
+  ms: number;
+  y: number;
+  top: number;
+  hash: string;
+  saved: number;
+  live: string | null;
+  smooth: string | null;
+  deferred: boolean;
+  frame: boolean;
+  command?: { anchor: string | null; behavior?: ScrollBehavior; displacement?: number };
+};
+
+async function traceNativeLayout(
+  target: ReturnType<Page['locator']>,
+  settings: { readingLine: number; preserve: boolean; phase: 'during' | 'after' },
+) {
+  return target.evaluate((anchor, { readingLine, preserve, phase }) => {
+    type Options = { preserveOnLayoutChange?: boolean };
+    type CommandOptions = Omit<NonNullable<LayoutTraceEntry['command']>, 'anchor'>;
+    type Directive = {
+      scrollOptions: () => Options;
+      options: () => Options;
+      liveAnchor: () => string | null;
+      savedDisplacement: number;
+      smoothNavigation?: string;
+      pendingDestination: string | null;
+      pendingLayoutPreservation: boolean;
+      layoutCorrectionFrameId?: number;
+      timer?: number;
+      scrollRevision: { update: (change: (revision: number) => number) => void };
+      endSmoothNavigation: () => void;
+      scheduleLayoutPreservation: () => void;
+      execute: (id: string | null | undefined, options: CommandOptions) => boolean;
+    };
+    const host = anchor.closest('.portfolio-details')!;
+    const { ng } = window as Window & {
+      ng?: {
+        getDirectives: (element: Element) => Directive[];
+        getOwningComponent: (element: Element) => object;
+        applyChanges: (component: object) => void;
+      };
+    };
+    if (!ng) throw new Error('Angular debug API not found in the dev-server demo');
+    const directive = ng.getDirectives(host).find((candidate) => candidate.scrollOptions);
+    if (!directive) throw new Error('MagicScrollDirective not found in the dev-server demo');
+    const { scrollOptions } = directive;
+    // Apply the override to the existing Angular input, without changing the demo template.
+    const inputNode = Object.getOwnPropertySymbols(scrollOptions)
+      .map((key): unknown => Object.getOwnPropertyDescriptor(scrollOptions, key)?.value)
+      .find(
+        (value): value is { applyValueToInputSignal: (node: object, value: Options) => void } =>
+          typeof value === 'object' &&
+          value !== null &&
+          'applyValueToInputSignal' in value &&
+          typeof value.applyValueToInputSignal === 'function',
+      );
+    if (!inputNode) throw new Error('Angular input signal node not found');
+    const original = directive.options();
+    if (preserve) {
+      inputNode.applyValueToInputSignal(inputNode, {
+        ...scrollOptions(),
+        preserveOnLayoutChange: true,
+      });
+      ng.applyChanges(ng.getOwningComponent(host));
+    }
+    const effective = directive.options();
+
+    const preceding = document.getElementById('projekt-7')!;
+    const height = preceding.getBoundingClientRect().height;
+    document.documentElement.style.overflowAnchor = 'none';
+    const startY = scrollY;
+    const trace: LayoutTraceEntry[] = [];
+    const record = (event: string, command?: LayoutTraceEntry['command']) => {
+      const entry = {
+        event,
+        command,
+        ms: Math.round(performance.now()),
+        y: scrollY,
+        top: anchor.getBoundingClientRect().top,
+        hash: location.hash,
+        saved: directive.savedDisplacement,
+        live: directive.liveAnchor(),
+        smooth: directive.smoothNavigation ?? null,
+        deferred: directive.pendingLayoutPreservation,
+        frame: directive.layoutCorrectionFrameId !== undefined,
+      };
+      trace.push(entry);
+      anchor.dataset['layoutTrace'] = JSON.stringify(trace);
+      return entry;
+    };
+    const schedule = directive.scheduleLayoutPreservation.bind(directive);
+    directive.scheduleLayoutPreservation = () => {
+      record('schedule:before');
+      schedule();
+      record('schedule:after');
+    };
+    const end = directive.endSmoothNavigation.bind(directive);
+    directive.endSmoothNavigation = () => {
+      record('end-smooth:before');
+      end();
+      record('end-smooth:after');
+    };
+    const execute = directive.execute.bind(directive);
+    directive.execute = (id, options) => {
+      const command = { anchor: id ?? null, ...options };
+      record('execute:before', command);
+      const result = execute(id, options);
+      record('execute:after', command);
+      return result;
+    };
+    // Wait for the final scroll-spy revision as well as the correction frame and scrollend.
+    let firedTimer: number | undefined;
+    const revise = directive.scrollRevision.update.bind(directive.scrollRevision);
+    directive.scrollRevision.update = (change) => {
+      firedTimer = directive.timer;
+      revise(change);
+      record('spy-revision');
+    };
+
+    let shifted = false;
+    let resizeDelivered = false;
+    let moving = false;
+    let endedAt: number | undefined;
+    const grow = () => {
+      const before = record('layout:before');
+      preceding.style.minHeight = `${height + 350}px`;
+      shifted = true;
+      const after = record('layout:after');
+      anchor.dataset['layoutShift'] = String(after.top - before.top);
+    };
+    const resize = new ResizeObserver(() => {
+      if (!shifted || preceding.getBoundingClientRect().height !== height + 350) return;
+      resize.disconnect();
+      resizeDelivered = true;
+      record('resize-delivered');
+    });
+    resize.observe(preceding);
+    document.addEventListener('scroll', () => {
+      if (!moving) {
+        if (scrollY === startY || !location.hash.endsWith('#projekt-8')) return;
+        moving = true;
+        record('first-scroll');
+      }
+      endedAt = undefined;
+      if (phase !== 'during' || shifted) return;
+      const top = anchor.getBoundingClientRect().top;
+      if (top < innerHeight && top > readingLine + 10) grow();
+    });
+    document.addEventListener(
+      'scrollend',
+      () => {
+        if (!moving) return;
+        const entry = record('scrollend');
+        endedAt = entry.y;
+        if (phase === 'after' && !shifted && Math.abs(entry.top - readingLine) < 0.5) {
+          requestAnimationFrame(grow);
+        }
+      },
+      true,
+    );
+
+    let quietFrames = 0;
+    const settle = () => {
+      const quiet =
+        resizeDelivered &&
+        endedAt === scrollY &&
+        !directive.smoothNavigation &&
+        !directive.pendingDestination &&
+        !directive.pendingLayoutPreservation &&
+        directive.layoutCorrectionFrameId === undefined &&
+        (directive.timer === undefined || directive.timer === firedTimer);
+      quietFrames = quiet ? quietFrames + 1 : 0;
+      if (quietFrames < 2) {
+        requestAnimationFrame(settle);
+      } else {
+        const settled = record('settled');
+        anchor.dataset['layoutFinalTop'] = String(settled.top);
+      }
+    };
+    record('ready');
+    requestAnimationFrame(settle);
+    return { original, effective };
+  }, settings);
+}
+
+for (const phase of ['during', 'after'] as const) {
+  for (const preserve of [false, true]) {
+    test(`layout diagnostic: ${phase} native scroll, preserve ${preserve ? 'on' : 'off'}`, async ({
+      page,
+      browser,
+      browserName,
+    }, testInfo) => {
+      test.skip(browserName !== 'chromium', 'Exercises Chromium native fragment scrolling.');
+      const { sectionUrl, target, readingLine, requestSection } = await nativeSmoothFragment(page, {
+        startAnchor: 'projekt-1',
+      });
+      const options = await traceNativeLayout(target, { readingLine, preserve, phase });
+      try {
+        expect(options.original.preserveOnLayoutChange).toBe(false);
+        expect(options.effective).toEqual({
+          ...options.original,
+          preserveOnLayoutChange: preserve,
+        });
+        await requestSection();
+        await expect(target).toHaveAttribute('data-layout-shift', '350');
+        await expect(target).toHaveAttribute('data-layout-final-top', /.+/);
+        expect.soft(new URL(page.url()).hash).toBe(sectionUrl.slice(1));
+        expect(Number(await target.getAttribute('data-layout-final-top'))).toBeCloseTo(
+          readingLine,
+          0,
+        );
+      } finally {
+        const trace: unknown = JSON.parse((await target.getAttribute('data-layout-trace')) ?? '[]');
+        await testInfo.attach('layout-timeline', {
+          contentType: 'application/json',
+          body: JSON.stringify({ chromium: browser.version(), readingLine, options, trace }),
+        });
+      }
+    });
+  }
+}
+
+test('lets the user scroll back to the top during native fragment scrolling', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'Exercises Chromium native fragment scrolling.');
+  const { target, requestSection } = await nativeSmoothFragment(page, { startAnchor: 'projekt-1' });
+  await target.evaluate((anchor) => {
+    const start = scrollY;
+    const onScroll = () => {
+      if (scrollY < start + 50 || anchor.getBoundingClientRect().top < innerHeight) return;
+      document.removeEventListener('scroll', onScroll);
+      anchor.dataset['scrollStarted'] = 'true';
+    };
+    document.addEventListener('scroll', onScroll);
+    document.addEventListener(
+      'wheel',
+      (event) => {
+        if (
+          event.isTrusted &&
+          event.deltaY < 0 &&
+          anchor.getBoundingClientRect().top > innerHeight
+        ) {
+          anchor.dataset['interruptedBeforeArrival'] = 'true';
+        }
+      },
+      { once: true, passive: true },
+    );
+  });
+  await page.mouse.move(800, 500);
+  await requestSection();
+  await expect(target).toHaveAttribute('data-scroll-started', 'true');
+  await page.mouse.wheel(0, -10000);
+  await expect(target).toHaveAttribute('data-interrupted-before-arrival', 'true');
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+  await page.waitForTimeout(SETTLE);
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+});
+
+test('yields to a single wheel notch without jumping to either end of the document', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'Exercises Chromium native fragment scrolling.');
+  const { target, requestSection } = await nativeSmoothFragment(page, { startAnchor: 'projekt-1' });
+  await page.mouse.move(800, 500);
+  const start = await page.evaluate(() => scrollY);
+  await target.evaluate((anchor) => {
+    let wheelY: number | undefined;
+    document.addEventListener(
+      'wheel',
+      (event) => {
+        if (
+          event.isTrusted &&
+          event.deltaY < 0 &&
+          anchor.getBoundingClientRect().top > innerHeight
+        ) {
+          wheelY = scrollY;
+        }
+      },
+      { once: true, passive: true },
+    );
+    document.addEventListener('scrollend', () => {
+      if (wheelY !== undefined && scrollY < wheelY) {
+        anchor.dataset['wheelTravel'] = String(wheelY - scrollY);
+      }
+    });
+  });
+
+  await requestSection();
+  await page.waitForFunction((startY) => scrollY >= startY + 150, start);
+  await page.mouse.wheel(0, -120);
+  await expect(target).toHaveAttribute('data-wheel-travel', /.+/);
+  expect(Number(await target.getAttribute('data-wheel-travel'))).toBeLessThanOrEqual(121);
+  const finalY = await page.evaluate(() => scrollY);
+  expect(finalY).toBeGreaterThan(0);
+  await page.waitForTimeout(SETTLE);
+  expect(await page.evaluate(() => scrollY)).toBe(finalY);
 });
 
 test('leaves a newer fragment navigation in control while the native animation is moving', async ({
