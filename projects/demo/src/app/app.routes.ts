@@ -29,6 +29,10 @@ export const routes: Routes = [
     },
   },
   {
+    path: 'local-anchors',
+    loadComponent: () => import('./local-anchors-example').then((m) => m.LocalAnchorsExample),
+  },
+  {
     path: 'reveal',
     loadComponent: () => import('./reveal-example').then((m) => m.RevealExample),
   },

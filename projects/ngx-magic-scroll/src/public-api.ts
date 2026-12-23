@@ -10,5 +10,6 @@ export {
   type AnchorSelectionMode,
 } from './lib/facade/magic-scroll-options';
 export { ScrollAnchorDirective } from './lib/facade/scroll-anchor.directive';
+export type { ScrollAnchorVisibility } from './lib/facade/scroll-anchor.directive';
 export type { ScrollSource, ScrollResource } from './lib/facade/scroll-source';
 export type { ScrollDataSource } from './lib/navigation/scroll-data-source';

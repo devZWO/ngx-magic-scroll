@@ -42,7 +42,11 @@ export default defineConfig({
           items: [
             {
               label: 'Navigation',
-              items: [{ slug: 'recipes/scroll-to-anchor' }, { slug: 'recipes/return-to-list' }],
+              items: [
+                { slug: 'recipes/scroll-to-anchor' },
+                { slug: 'recipes/local-anchors' },
+                { slug: 'recipes/return-to-list' },
+              ],
             },
             {
               label: 'Data sources',

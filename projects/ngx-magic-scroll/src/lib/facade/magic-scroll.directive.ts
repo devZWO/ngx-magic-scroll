@@ -29,6 +29,7 @@ import {
   MagicScrollOptions,
   resolveMagicScrollOptions,
 } from './magic-scroll-options';
+import { getAnchorElements, getNearestPublicAnchor, isLocalAnchor } from './anchor-rules';
 import { NO_SCROLL_SOURCE, readScrollSource, ScrollSource } from './scroll-source';
 
 /**
@@ -201,7 +202,7 @@ export class MagicScrollDirective {
   private readonly router = inject(Router);
 
   /** Bidirectional route fragment synchronization signal (debounced URL writer and listener). */
-  private readonly fragment = linkedRouteFragment();
+  private readonly fragment = linkedRouteFragment((value) => this.canPublishPublicFragment(value));
 
   /** Initial route URL fragment snapshot captured upon directive instantiation. */
   private readonly route = inject(ActivatedRoute);
@@ -229,11 +230,14 @@ export class MagicScrollDirective {
   private readonly measuredHeaderHeight = signal(0);
 
   /**
-   * Real-time visible section identifier updated per scroll event.
+   * Real-time position target updated per scroll event, including eligible local anchors.
    * Serves as the source of truth for immediate data and layout realignments (`preserve`),
    * decoupling preservation from the debounced URL fragment signal.
    */
-  private readonly liveAnchor = signal<string | null>(this.initialAnchor);
+  private readonly liveAnchorState = signal<string | null>(this.initialAnchor);
+
+  /** Read-only view of the current measured position target, independent of the public URL fragment. */
+  readonly liveAnchor = this.liveAnchorState.asReadonly();
 
   /** Current URL anchor, suitable for active-navigation highlighting. */
   readonly activeAnchor = this.fragment.asReadonly();
@@ -264,6 +268,9 @@ export class MagicScrollDirective {
    * to keep the reader's view stable without jumping back to section headings.
    */
   private savedDisplacement = 0;
+
+  /** Local positions belong to the measured field, not a later instance with the same ID. */
+  private savedLocalAnchor?: HTMLElement;
 
   /** Pending destination anchor awaiting data readiness or DOM rendering. */
   private pendingDestination: string | null = this.initialAnchor ?? null;
@@ -562,7 +569,7 @@ export class MagicScrollDirective {
             }
           } else {
             const nearest = this.calculateNearestAnchor() ?? null;
-            this.liveAnchor.set(nearest);
+            this.liveAnchorState.set(nearest);
             if (nearest) this.updateSavedDisplacement(nearest);
             this.cancelDestinationRetry();
           }
@@ -619,7 +626,7 @@ export class MagicScrollDirective {
         const nav = this.currentNavigation();
         if (nav?.id !== undefined || frag === this.lastProcessedFragment) return;
         this.lastProcessedFragment = frag;
-        this.liveAnchor.set(frag);
+        this.liveAnchorState.set(frag);
 
         if (frag) {
           if (!isLibraryNavigation(nav)) {
@@ -735,11 +742,11 @@ export class MagicScrollDirective {
     else this.cancelNativeScrollFrame();
     this.pendingBrowserFragmentNavigation = browserFragmentNavigation;
     this.pendingLayoutPreservation = false;
-    this.savedDisplacement = 0;
+    this.savePosition(0);
     this.userInterrupted = false;
     this.pendingDestination = target;
     this.beginRestoration(target);
-    this.liveAnchor.set(target);
+    this.liveAnchorState.set(target);
     this.cancelDestinationRetry();
   }
 
@@ -779,10 +786,24 @@ export class MagicScrollDirective {
     });
   }
 
+  private getPublicAnchorForId(id: string): HTMLElement | undefined {
+    const target = this.anchors().find((anchor) => anchor.id === id);
+    return target ? getNearestPublicAnchor(target, this.host, this.options()) : undefined;
+  }
+
+  private canPublishPublicFragment(value: string | null | undefined): boolean {
+    return Boolean(value && this.getPublicAnchorForId(value)?.id === value);
+  }
+
   private setLocalFragment(value: string): void {
     // Untracked: phase 4 must only re-run on scroll revisions, never on fragment changes.
-    if (value === untracked(() => this.fragment())) return;
-    this.fragment.setScrollSpy(value);
+    const publicAnchor = this.getPublicAnchorForId(value);
+    if (!publicAnchor) {
+      this.fragment.discardPendingScrollSpyPublication();
+      return;
+    }
+    if (publicAnchor.id === untracked(() => this.fragment())) return;
+    this.fragment.setScrollSpy(publicAnchor.id);
   }
 
   /**
@@ -872,7 +893,7 @@ export class MagicScrollDirective {
     if (result.moved) {
       const anchor = this.resolveActiveAnchor();
       if (anchor) {
-        this.liveAnchor.set(anchor);
+        this.liveAnchorState.set(anchor);
         this.updateSavedDisplacement(anchor);
       }
     }
@@ -887,8 +908,8 @@ export class MagicScrollDirective {
    * @returns `true` if the target anchor was found and scrolling initiated; `false` otherwise.
    *
    * @remarks
-   * Successful execution immediately synchronizes both `liveAnchor` and the router `fragment`
-   * with the target anchor, overriding any in-flight debounce delays.
+   * Successful execution immediately synchronizes `liveAnchor` with the target and the router
+   * `fragment` with its nearest public anchor, overriding any in-flight debounce delays.
    *
    * When `options.focus` is true, DOM focus is transferred to the resolved anchor element using
    * `preventScroll: true` without triggering secondary browser scrolling. For non-focusable containers,
@@ -922,13 +943,18 @@ export class MagicScrollDirective {
       this.cancelPassiveReorderLayoutSettlement();
       this.beginRestoration(clean);
       this.completeRestoration(clean, this.restorationRevision);
-      this.liveAnchor.set(clean);
+      this.liveAnchorState.set(clean);
       this.holdDestination(clean);
-      this.savedDisplacement = 0;
+      this.savePosition(0, targetEl);
       this.pendingDestination = null;
       this.cancelDestinationRetry();
       this.cancelLayoutPreservation();
-      this.fragment.setIntentional(clean);
+      const publicAnchor = this.getPublicAnchorForId(clean);
+      if (publicAnchor) {
+        this.fragment.setIntentional(publicAnchor.id);
+      } else {
+        this.fragment.cancelPendingIntentionalPublication();
+      }
     }
     if (options.focus && targetEl) {
       if (executed && willScroll && this.hasSmoothScrollBehavior(behavior)) {
@@ -944,19 +970,45 @@ export class MagicScrollDirective {
    * Attempts to execute navigation to the pending destination anchor.
    *
    * @param behavior - The scroll animation behavior to apply (`instant` or `smooth`).
-   * @returns `true` if the target anchor element was found in the DOM and scrolling was initiated; `false` otherwise.
+   * @returns `true` if the destination was handled, including a recognized local target without a public ancestor;
+   *   `false` if the requested element is not yet available.
    *
    * @remarks
-   * If execution succeeds, `pendingDestination` is cleared and active retry observers/timers are canceled.
-   * If target elements are not yet present in the DOM (e.g. data is ready before DOM elements render),
-   * `pendingDestination` remains queued so subsequent DOM updates can retry.
+   * A local target is redirected to its nearest public ancestor once it is rendered. If it has no public ancestor,
+   * restoration ends without scrolling or further retries. If target elements are not yet present in the DOM
+   * (e.g. data is ready before DOM elements render), `pendingDestination` remains queued so subsequent DOM updates can retry.
    */
   private tryExecutePendingDestination(behavior: ScrollBehavior): boolean {
     if (!this.pendingDestination) return false;
-    const clean = this.pendingDestination.replace(/^#/, '');
+    const requestedDestination = this.pendingDestination.replace(/^#/, '');
     const restorationRevision = this.restorationStatusState().revision;
-    const targetEl = this.anchors().find((el) => el.id === clean);
-    if (!targetEl) return false;
+    const requestedTarget = this.anchors().find((el) => el.id === requestedDestination);
+    if (!requestedTarget) return false;
+    const publicTarget = getNearestPublicAnchor(requestedTarget, this.host, this.options());
+    if (!publicTarget) {
+      this.pendingDestination = null;
+      this.pendingBrowserFragmentNavigation = false;
+      this.pendingLayoutPreservation = false;
+      this.cancelSmoothNavigation();
+      this.cancelDestinationRetry();
+      // The requested field was never a reading position. A later resize must not restore it.
+      this.liveAnchorState.set(null);
+      this.savePosition(0);
+      this.restorationStatusState.set({ state: 'idle', revision: restorationRevision });
+      return true;
+    }
+
+    const redirected = publicTarget !== requestedTarget;
+    if (redirected) {
+      this.pendingDestination = publicTarget.id;
+      this.restorationStatusState.set({
+        state: 'pending',
+        revision: restorationRevision,
+        destination: publicTarget.id,
+      });
+    }
+    const destination = publicTarget.id;
+    const targetEl = publicTarget;
     const retargetNativeScroll =
       (this.smoothNavigation === 'native-fragment' ||
         (this.pendingBrowserFragmentNavigation &&
@@ -971,7 +1023,7 @@ export class MagicScrollDirective {
     }
     const executed = retargetNativeScroll
       ? this.animateNativeFragmentScroll(scrollable, top)
-      : this.execute(this.pendingDestination, { behavior, displacement: 0 });
+      : this.execute(destination, { behavior, displacement: 0 });
     if (executed) {
       if (!isSmooth) {
         this.cancelSmoothNavigation();
@@ -979,15 +1031,17 @@ export class MagicScrollDirective {
       }
       this.pendingReset.set(null);
       this.discardPendingPublication();
-      this.completeRestoration(clean, restorationRevision);
-      this.holdDestination(clean);
+      this.completeRestoration(destination, restorationRevision);
+      this.liveAnchorState.set(destination);
+      this.holdDestination(destination);
       const scrollTop = scrollable.scrollTop;
       if (!isSmooth && scrollTop !== previousScrollTop) {
         this.restorationScroll = { scrollable, scrollTop, realign: true };
       }
-      this.savedDisplacement = 0;
+      this.savePosition(0);
       this.pendingDestination = null;
       this.cancelDestinationRetry();
+      if (redirected) this.fragment.setIntentional(destination);
       return true;
     }
     return false;
@@ -1002,8 +1056,9 @@ export class MagicScrollDirective {
    * often resolve data/signals (`scrollSource`) before child DOM anchor nodes are attached to the document.
    *
    * To prevent dropped navigations without polling or manual timeouts, a `MutationObserver` watches host mutations
-   * for child node insertions and anchor attribute modifications (`id`, `data-scroll-anchor`). When DOM mutations
-   * occur and the scroll source is ready, destination execution is re-attempted.
+   * for child node insertions and anchor attribute modifications (`id`, `data-scroll-anchor`, and
+   * `data-scroll-anchor-visibility`). When DOM mutations occur and the scroll source is ready, destination execution
+   * is re-attempted.
    *
    * A bounded 1000ms safety timeout safeguards against indefinite observation if a non-existent anchor ID was requested.
    */
@@ -1019,7 +1074,7 @@ export class MagicScrollDirective {
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['id', 'data-scroll-anchor'],
+        attributeFilter: ['id', 'data-scroll-anchor', 'data-scroll-anchor-visibility'],
       });
     }
     clearTimeout(this.retryTimeoutTimer);
@@ -1056,24 +1111,7 @@ export class MagicScrollDirective {
    * retain strict isolation over their own anchors and do not leak across region boundaries.
    */
   private anchors(): HTMLElement[] {
-    const { anchorSelection, anchorPrefixes } = this.options();
-    return Array.from(this.host.querySelectorAll<HTMLElement>('[id]')).filter((el) => {
-      // 1. Elements must have a non-empty ID and belong directly to this magicScroll host.
-      if (!el.id || el.closest('[magicScroll]') !== this.host) {
-        return false;
-      }
-
-      // 2. Strict explicit selection strategy: Ignore prefixes; admit only explicitly marked elements.
-      if (anchorSelection === 'explicit') {
-        return el.hasAttribute('data-scroll-anchor');
-      }
-
-      // 3. Default/all selection strategy: Admit explicitly marked elements or elements matching any configured prefix.
-      return (
-        el.hasAttribute('data-scroll-anchor') ||
-        anchorPrefixes.some((prefix) => el.id.startsWith(prefix))
-      );
-    });
+    return getAnchorElements(this.host, this.options());
   }
 
   /**
@@ -1266,6 +1304,23 @@ export class MagicScrollDirective {
     }
   }
 
+  private savePosition(displacement: number, target?: HTMLElement): void {
+    this.savedDisplacement = displacement;
+    this.savedLocalAnchor = target && isLocalAnchor(target) ? target : undefined;
+  }
+
+  private preservationTarget(anchor: string, expected?: HTMLElement): HTMLElement | undefined {
+    const current = this.anchors().find((element) => element.id === anchor);
+    if (current && (!expected || current === expected)) return current;
+
+    // Removal may not generate a scroll event. Drop the hold before measuring the remaining anchors.
+    this.stickyDestination = null;
+    this.liveAnchorState.set(null);
+    this.savePosition(0);
+    this.onScroll();
+    return undefined;
+  }
+
   /**
    * Realigns the viewport instantly to preserve anchor-relative reading position
    * during asynchronous data updates, container resizes, or header dimension changes.
@@ -1284,7 +1339,7 @@ export class MagicScrollDirective {
         return;
       }
       const anchor = this.liveAnchor();
-      if (!anchor) return;
+      if (!anchor || !this.preservationTarget(anchor, this.savedLocalAnchor)) return;
       this.execute(anchor, {
         behavior: 'instant',
         displacement: this.savedDisplacement,
@@ -1308,12 +1363,16 @@ export class MagicScrollDirective {
       return;
     }
     const anchor = this.liveAnchor();
-    if (!anchor) return;
+    if (!anchor || this.pendingDestination) return;
+    const expectedLocalAnchor = this.savedLocalAnchor;
+    const anchorElement = this.preservationTarget(anchor, expectedLocalAnchor);
+    if (!anchorElement) return;
     const displacement = this.savedDisplacement;
     this.discardPendingPublication();
     this.layoutCorrectionFrameId = window.requestAnimationFrame(() => {
-      const preserved = this.execute(anchor, { behavior: 'instant', displacement });
       this.layoutCorrectionFrameId = undefined;
+      if (!this.preservationTarget(anchor, expectedLocalAnchor)) return;
+      const preserved = this.execute(anchor, { behavior: 'instant', displacement });
       // Keep the same card through the correction's own scroll event (including clamping).
       // A subsequent change in displacement or a user gesture releases this hold as for scrollTo.
       if (preserved) this.holdDestination(anchor);
@@ -1374,7 +1433,7 @@ export class MagicScrollDirective {
       ? 0
       : scrollable.getBoundingClientRect().top + scrollable.clientTop;
     const topBoundary = containerTop + this.offset();
-    this.savedDisplacement = anchorEl.getBoundingClientRect().top - topBoundary;
+    this.savePosition(anchorEl.getBoundingClientRect().top - topBoundary, anchorEl);
   }
 
   /**
@@ -1824,7 +1883,7 @@ export class MagicScrollDirective {
     if (!this.smoothNavigation) {
       const anchor = this.resolveActiveAnchor();
       if (anchor) {
-        this.liveAnchor.set(anchor);
+        this.liveAnchorState.set(anchor);
         this.updateSavedDisplacement(anchor);
       }
     }
@@ -1875,11 +1934,18 @@ export class MagicScrollDirective {
    */
   private endSmoothNavigation(): void {
     const awaitingRetarget = this.smoothNavigation === 'native-fragment' && this.pendingDestination;
-    const nativeDestination = this.smoothNavigation === 'native-fragment' && this.stickyDestination;
+    let nativeDestination = this.smoothNavigation === 'native-fragment' && this.stickyDestination;
     this.cancelSmoothNavigation();
     if (awaitingRetarget) {
       this.pendingLayoutPreservation = false;
       return;
+    }
+    if (
+      this.stickyDestination &&
+      this.savedLocalAnchor &&
+      !this.preservationTarget(this.stickyDestination, this.savedLocalAnchor)
+    ) {
+      nativeDestination = false;
     }
     if (nativeDestination) {
       // Align against current layout, not the destination measured before the animation.
@@ -1907,7 +1973,7 @@ export class MagicScrollDirective {
     }
     const anchor = this.resolveActiveAnchor();
     if (anchor) {
-      this.liveAnchor.set(anchor);
+      this.liveAnchorState.set(anchor);
       this.updateSavedDisplacement(anchor);
     }
     if (this.pendingLayoutPreservation) {

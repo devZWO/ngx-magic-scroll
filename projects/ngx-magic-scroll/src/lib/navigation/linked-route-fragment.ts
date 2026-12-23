@@ -23,6 +23,8 @@ export const MAGIC_SCROLL_ORIGIN_SCROLL_SPY = 'scroll-spy';
 type FragmentValue = string | null | undefined;
 type FragmentWriteOrigin = 'scroll-spy' | 'intentional';
 
+export type FragmentPublicationGuard = (value: FragmentValue) => boolean;
+
 interface PendingFragmentWrite {
   readonly value: FragmentValue;
   readonly origin: FragmentWriteOrigin;
@@ -31,6 +33,7 @@ interface PendingFragmentWrite {
 export interface LinkedRouteFragment extends WritableSignal<FragmentValue> {
   setScrollSpy(value: FragmentValue): void;
   setIntentional(value: FragmentValue): void;
+  cancelPendingIntentionalPublication(): void;
   discardPendingScrollSpyPublication(): void;
 }
 
@@ -84,7 +87,7 @@ function pathKey(router: Router, url: string): string {
  * }
  * ```
  */
-export function linkedRouteFragment(): LinkedRouteFragment {
+export function linkedRouteFragment(canPublish?: FragmentPublicationGuard): LinkedRouteFragment {
   const route = inject(ActivatedRoute);
   const router = inject(Router);
   const destroyRef = inject(DestroyRef);
@@ -129,6 +132,14 @@ export function linkedRouteFragment(): LinkedRouteFragment {
     if (discardedWrite && currentValue !== currentRouteValue) {
       actualFragment.set(currentRouteValue);
     }
+  }
+
+  function cancelPendingIntentionalPublication(): void {
+    if (deferredWrite?.origin !== 'intentional') return;
+    pendingWrite = undefined;
+    deferredWrite = undefined;
+    deferredPath = undefined;
+    actualFragment.set(untracked(fragment));
   }
 
   if (!canProtectNavigation) {
@@ -176,6 +187,14 @@ export function linkedRouteFragment(): LinkedRouteFragment {
   }
 
   function publish(value: string | null | undefined): void {
+    if (canPublish && !untracked(() => canPublish(value))) {
+      pendingWrite = undefined;
+      deferredWrite = undefined;
+      deferredPath = undefined;
+      actualFragment.set(untracked(fragment));
+      return;
+    }
+
     const tree = router.createUrlTree([], {
       relativeTo: route,
       fragment: value ?? undefined,
@@ -255,6 +274,7 @@ export function linkedRouteFragment(): LinkedRouteFragment {
   return Object.assign(actualFragment, {
     setScrollSpy: (value: FragmentValue) => writeFragment(value, 'scroll-spy'),
     setIntentional: (value: FragmentValue) => writeFragment(value, 'intentional'),
+    cancelPendingIntentionalPublication,
     discardPendingScrollSpyPublication,
   });
 }

@@ -101,6 +101,25 @@ provideMagicScroll({
 
 The same selection applies to scroll-spy tracking, initial restoration and `scrollTo()`. An element can exist in the DOM and still be unavailable to this region because it is excluded by the selection rules. Setting `anchorPrefixes: ['']` on a region clears an inherited prefix and includes all its descendant IDs again.
 
+## Local anchors separate reading position from the URL
+
+`scrollAnchorVisibility` defaults to `public`. Set it to `local` on an explicitly marked field when that field should remain a live reading target without becoming a shareable fragment:
+
+```html
+<div magicScroll>
+  <section id="article" scrollAnchor>
+    <label for="note">Reading note</label>
+    <textarea id="note" scrollAnchor scrollAnchorVisibility="local"></textarea>
+  </section>
+</div>
+```
+
+A local anchor is **not excluded**. It remains eligible for scroll-spy measurement, `scrollTo()` and layout preservation. `liveAnchor()` exposes the measured field; `activeAnchor()` and the URL use the nearest eligible public ancestor in the same region. `scrollTo('note')` scrolls the field without focusing it; pass `{ focus: true }` only when focus transfer is intentional.
+
+The ancestor search walks `parentElement`, skips local and otherwise ineligible anchors, and stops before the owning region host. It does not substitute a sibling, nearby heading or public anchor from an outer region. If no eligible public ancestor exists, the URL is left unchanged. An external fragment is redirected only after the local element is rendered and recognized; a recognized local target without a public ancestor ends restoration without scrolling. An unrendered field cannot be mapped, so an unknown ID continues through the normal bounded retry.
+
+`reveal('note')` is different: it can make the local field visible without focus, fragment, or restoration-status changes. See the [local anchors recipe](../../recipes/local-anchors/) for the complete pattern and the [interactive demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/local-anchors).
+
 ## Each anchor belongs to its closest region
 
 With nested `magicScroll` regions, each anchor belongs to the closest region containing it. The outer region excludes anchors inside the inner region, even if their IDs match its prefix or have explicit markers.

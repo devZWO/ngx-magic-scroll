@@ -50,18 +50,23 @@ flowchart TD
     CheckTrigger -- Yes --> SelectTriggered[Select most recently crossed section<br/><i>max top <= triggerLine</i>]
     CheckTrigger -- No --> SelectFirst[Select first anchor in document]
 
-    SelectContained --> StateUpdate[Active Section Selected]
+    SelectContained --> StateUpdate[Update liveAnchor() position target]
     SelectTriggered --> StateUpdate
     SelectFirst --> StateUpdate
 
-    StateUpdate --> ChangedCheck{"Selected anchor == activeAnchor()?"}
+    StateUpdate --> PublicTarget{"Selected target is public?"}
+    PublicTarget -- Yes --> PublicAnchor[Use selected public anchor]
+    PublicTarget -- Local --> ResolveParent[Find nearest eligible public ancestor in this region]
+    PublicTarget -- No eligible ancestor --> Noop[Preserve current URL fragment]
+    ResolveParent --> ChangedCheck{"Public anchor == activeAnchor()?"}
+    PublicAnchor --> ChangedCheck
     ChangedCheck -- No --> SyncFragment["Update activeAnchor() signal<br/>& update URL fragment (replaceUrl)"]
-    ChangedCheck -- Yes --> Noop[Preserve current URL fragment]
+    ChangedCheck -- Yes --> Noop
 ```
 
 Scroll-spy updates are debounced by 500 ms by default (`debounceTime`). During continuous movement, the fragment can therefore lag behind the viewport until scrolling pauses. If there are no eligible candidates, the existing fragment remains unchanged.
 
-`activeAnchor()` exposes the current fragment as a signal and reacts to route-fragment changes. Use it to highlight active navigation links and scroll-spy indicators.
+`liveAnchor()` is the read-only, real-time position target used for measurement and layout preservation. `activeAnchor()` exposes fragment state for navigation UI. They normally identify the same public section, but differ when the live target is local: `liveAnchor()` can be `note` while `activeAnchor()` and the URL remain `article`.
 
 ## Explicit navigation requests movement
 
@@ -74,9 +79,11 @@ For a user action within an existing region, call `scrollTo()` on that region:
 </div>
 ```
 
-The target must already be rendered and selected by the region. By default, the call initiates smooth scrolling and updates the fragment. Its boolean return value reports whether scrolling was initiated, not whether the animation has finished.
+The target must already be rendered and selected by the region. By default, the call initiates smooth scrolling and updates the fragment. For a `scrollAnchorVisibility="local"` target, the field remains the position target while the fragment resolves to its nearest eligible public ancestor in the same region. Its boolean return value reports whether scrolling was initiated, not whether the animation has finished.
 
-Optionally, passing `{ focus: true }` transfers DOM focus safely to the target anchor without secondary scroll jumps, managing temporary `tabindex="-1"` for non-focusable landmark containers with automatic cleanup on blur or directive destruction.
+Focus is not transferred by default. Optionally, passing `{ focus: true }` transfers DOM focus safely to the target anchor without secondary scroll jumps, managing temporary `tabindex="-1"` for non-focusable landmark containers with automatic cleanup on blur or directive destruction.
+
+When a local target has no eligible public ancestor, `scrollTo()` still scrolls the field but leaves the URL unchanged. `reveal()` remains URL- and status-neutral regardless of anchor visibility; it does not resolve a public ancestor.
 
 A call returns `false` when the target is missing, excluded, owned by another region or skipped by the configured visibility rule. A skipped call does not itself update the fragment. Data readiness does not queue explicit calls for later execution.
 
@@ -148,6 +155,8 @@ sequenceDiagram
 When a region is created, it captures the route's current fragment. Once its content is ready and rendered, it attempts to restore that anchor once. This supports opening a section link, reloading it or returning to a routed list whose region is recreated.
 
 See [Data readiness and restoration](../data-readiness-and-restoration/) for the timing and missing-target behavior.
+
+When a rendered local target is recognized, initial restoration, later Router navigation and Back/Forward use the same rule: scroll to its nearest eligible public ancestor in the owning region, set the restoration destination and live position target to that section, and replace the local fragment without adding a history entry. Query parameters and unrelated history state are preserved. If the recognized local target has no public ancestor, restoration finishes without scrolling or writing a fragment. A field that has not rendered cannot be identified as local; its fragment follows the existing bounded retry for unknown IDs. See the [local anchors recipe](../../recipes/local-anchors/) and [interactive demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/local-anchors).
 
 ## Subsequent router fragment navigation
 

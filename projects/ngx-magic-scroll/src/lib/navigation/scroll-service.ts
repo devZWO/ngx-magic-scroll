@@ -132,8 +132,8 @@ export class ScrollService {
         : Infinity;
     const targetScrollTop = Math.min(Math.max(scrollable.scrollTop + delta, 0), maxScrollTop);
 
-    // Skip redundant DOM scrollTo dispatch when already aligned (sub-pixel delta < 1px).
-    if (Math.abs(targetScrollTop - scrollable.scrollTop) < 1) {
+    // Skip redundant DOM scrollTo dispatch when the remaining offset is below half a pixel.
+    if (Math.abs(targetScrollTop - scrollable.scrollTop) < 0.5) {
       return true;
     }
 
