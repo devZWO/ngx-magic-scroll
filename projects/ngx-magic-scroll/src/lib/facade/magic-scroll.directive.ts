@@ -950,7 +950,11 @@ export class MagicScrollDirective {
       this.cancelDestinationRetry();
       this.cancelLayoutPreservation();
       const publicAnchor = this.getPublicAnchorForId(clean);
-      if (publicAnchor) this.fragment.setIntentional(publicAnchor.id);
+      if (publicAnchor) {
+        this.fragment.setIntentional(publicAnchor.id);
+      } else {
+        this.fragment.cancelPendingIntentionalPublication();
+      }
     }
     if (options.focus && targetEl) {
       if (executed && willScroll && this.hasSmoothScrollBehavior(behavior)) {
@@ -1305,10 +1309,7 @@ export class MagicScrollDirective {
     this.savedLocalAnchor = target && isLocalAnchor(target) ? target : undefined;
   }
 
-  private preservationTarget(
-    anchor: string,
-    expected = this.savedLocalAnchor,
-  ): HTMLElement | undefined {
+  private preservationTarget(anchor: string, expected?: HTMLElement): HTMLElement | undefined {
     const current = this.anchors().find((element) => element.id === anchor);
     if (current && (!expected || current === expected)) return current;
 
@@ -1338,7 +1339,7 @@ export class MagicScrollDirective {
         return;
       }
       const anchor = this.liveAnchor();
-      if (!anchor || (this.savedLocalAnchor && !this.preservationTarget(anchor))) return;
+      if (!anchor || !this.preservationTarget(anchor, this.savedLocalAnchor)) return;
       this.execute(anchor, {
         behavior: 'instant',
         displacement: this.savedDisplacement,
@@ -1363,13 +1364,14 @@ export class MagicScrollDirective {
     }
     const anchor = this.liveAnchor();
     if (!anchor || this.pendingDestination) return;
-    const anchorElement = this.preservationTarget(anchor);
+    const expectedLocalAnchor = this.savedLocalAnchor;
+    const anchorElement = this.preservationTarget(anchor, expectedLocalAnchor);
     if (!anchorElement) return;
     const displacement = this.savedDisplacement;
     this.discardPendingPublication();
     this.layoutCorrectionFrameId = window.requestAnimationFrame(() => {
       this.layoutCorrectionFrameId = undefined;
-      if (!this.preservationTarget(anchor, anchorElement)) return;
+      if (!this.preservationTarget(anchor, expectedLocalAnchor)) return;
       const preserved = this.execute(anchor, { behavior: 'instant', displacement });
       // Keep the same card through the correction's own scroll event (including clamping).
       // A subsequent change in displacement or a user gesture releases this hold as for scrollTo.
@@ -1932,11 +1934,18 @@ export class MagicScrollDirective {
    */
   private endSmoothNavigation(): void {
     const awaitingRetarget = this.smoothNavigation === 'native-fragment' && this.pendingDestination;
-    const nativeDestination = this.smoothNavigation === 'native-fragment' && this.stickyDestination;
+    let nativeDestination = this.smoothNavigation === 'native-fragment' && this.stickyDestination;
     this.cancelSmoothNavigation();
     if (awaitingRetarget) {
       this.pendingLayoutPreservation = false;
       return;
+    }
+    if (
+      this.stickyDestination &&
+      this.savedLocalAnchor &&
+      !this.preservationTarget(this.stickyDestination, this.savedLocalAnchor)
+    ) {
+      nativeDestination = false;
     }
     if (nativeDestination) {
       // Align against current layout, not the destination measured before the animation.

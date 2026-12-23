@@ -33,6 +33,7 @@ interface PendingFragmentWrite {
 export interface LinkedRouteFragment extends WritableSignal<FragmentValue> {
   setScrollSpy(value: FragmentValue): void;
   setIntentional(value: FragmentValue): void;
+  cancelPendingIntentionalPublication(): void;
   discardPendingScrollSpyPublication(): void;
 }
 
@@ -131,6 +132,14 @@ export function linkedRouteFragment(canPublish?: FragmentPublicationGuard): Link
     if (discardedWrite && currentValue !== currentRouteValue) {
       actualFragment.set(currentRouteValue);
     }
+  }
+
+  function cancelPendingIntentionalPublication(): void {
+    if (deferredWrite?.origin !== 'intentional') return;
+    pendingWrite = undefined;
+    deferredWrite = undefined;
+    deferredPath = undefined;
+    actualFragment.set(untracked(fragment));
   }
 
   if (!canProtectNavigation) {
@@ -265,6 +274,7 @@ export function linkedRouteFragment(canPublish?: FragmentPublicationGuard): Link
   return Object.assign(actualFragment, {
     setScrollSpy: (value: FragmentValue) => writeFragment(value, 'scroll-spy'),
     setIntentional: (value: FragmentValue) => writeFragment(value, 'intentional'),
+    cancelPendingIntentionalPublication,
     discardPendingScrollSpyPublication,
   });
 }

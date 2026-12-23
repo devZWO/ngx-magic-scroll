@@ -698,6 +698,32 @@ it.each(['resize', 'data change'])('remeasures a local field replaced before %s'
   );
 });
 
+it('cancels a deferred public fragment when scrollTo targets a local field without a public ancestor', async () => {
+  const { host, region, render, router } = setup('item-2');
+  host.source.set([]);
+  host.showLocal.set(true);
+  render();
+  const localField = region.querySelector<HTMLElement>('#note')!;
+  region.append(localField);
+  router.setNavigation({}, 'imperative', 2);
+
+  expect(host.scroll().scrollTo('item-1', { behavior: 'instant' })).toBe(true);
+  TestBed.tick();
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+  expect(host.scroll().scrollTo('note', { behavior: 'instant' })).toBe(true);
+  TestBed.tick();
+  router.finishNavigation();
+  router.events.next(new NavigationCancel(2, router.url, 'navigation cancelled'));
+  await Promise.resolve();
+  TestBed.tick();
+
+  expect(router.createUrlTree).not.toHaveBeenCalled();
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+  expect(host.scroll().activeAnchor()).toBe('item-2');
+  expect(host.scroll().liveAnchor()).toBe('note');
+});
+
 it('preserves the original scrollTo field but not a new instance with the same ID', () => {
   const { host, region, render, scroll } = setup(null);
   host.source.set([]);
@@ -772,6 +798,82 @@ it('skips local layout preservation when its measured element is replaced before
 
   expect(scroll.scroll).not.toHaveBeenCalled();
   expect(host.scroll().liveAnchor()).toBe('note');
+});
+
+it('preserves a public anchor by ID when its element is replaced before the layout frame', async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { host, container, region, render, scroll } = setup(null);
+  host.options.set({ anchorPrefixes: ['item-'], preserveOnResize: true, debounceTime: 0 });
+  host.source.set([]);
+  render();
+  const original = region.querySelector<HTMLElement>('#item-1')!;
+  original.getBoundingClientRect = () => rect(110);
+  region.querySelector<HTMLElement>('#item-2')!.getBoundingClientRect = () => rect(200);
+  container.dispatchEvent(new Event('scroll'));
+  await vi.advanceTimersByTimeAsync(0);
+  render();
+  expect(host.scroll().liveAnchor()).toBe('item-1');
+
+  let scheduledFrame: FrameRequestCallback | undefined;
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+    scheduledFrame = callback;
+    return 1;
+  });
+  scroll.scroll.mockClear();
+  window.dispatchEvent(new Event('resize'));
+  const replacement = document.createElement('section');
+  replacement.id = 'item-1';
+  replacement.setAttribute('data-scroll-anchor', '');
+  replacement.getBoundingClientRect = () => rect(120);
+  original.replaceWith(replacement);
+  expect(scheduledFrame).toBeDefined();
+  scheduledFrame!(0);
+
+  expect(scroll.scroll).toHaveBeenCalledExactlyOnceWith(
+    'item-1',
+    expect.objectContaining({ displacement: 10 }),
+  );
+  expect(host.scroll().liveAnchor()).toBe('item-1');
+});
+
+it('remeasures the reading anchor when a local target is replaced during smooth scrolling', async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { host, container, region, render, scroll } = setup(null);
+  host.options.set({
+    anchorPrefixes: ['item-'],
+    preserveOnResize: true,
+    behavior: { restoration: 'instant', interaction: 'smooth' },
+  });
+  host.source.set([]);
+  host.showLocal.set(true);
+  render();
+  region.querySelector<HTMLElement>('#item-1')!.getBoundingClientRect = () => rect(110);
+  region.querySelector<HTMLElement>('#item-2')!.getBoundingClientRect = () => rect(200);
+  const original = region.querySelector<HTMLElement>('#note')!;
+  original.getBoundingClientRect = () => rect(300);
+
+  expect(host.scroll().scrollTo('note')).toBe(true);
+  expect(host.scroll().liveAnchor()).toBe('note');
+  scroll.scroll.mockClear();
+  const replacement = document.createElement('textarea');
+  replacement.id = 'note';
+  replacement.setAttribute('data-scroll-anchor', '');
+  replacement.setAttribute('data-scroll-anchor-visibility', 'local');
+  replacement.getBoundingClientRect = () => rect(350);
+  original.replaceWith(replacement);
+  window.dispatchEvent(new Event('resize'));
+
+  container.dispatchEvent(new Event('scrollend'));
+  await vi.advanceTimersToNextFrame();
+
+  expect(scroll.scroll).not.toHaveBeenCalledWith('note', expect.anything());
+  expect(host.scroll().liveAnchor()).toBe('item-1');
 });
 
 it('preserves a local target when the measured element still belongs to the region', async () => {
