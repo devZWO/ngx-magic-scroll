@@ -13,8 +13,11 @@ import {
 } from '@angular/router';
 import { BehaviorSubject, Subject } from 'rxjs';
 import { onTestFinished } from 'vitest';
-import { MagicScrollDirective } from 'ngx-magic-scroll';
-import { ScrollAnchorDirective } from 'ngx-magic-scroll';
+import {
+  MagicScrollDirective,
+  ScrollAnchorDirective,
+  type ScrollAnchorVisibility,
+} from 'ngx-magic-scroll';
 import {
   MAGIC_SCROLL_OPTIONS,
   MagicScrollOptions,
@@ -223,7 +226,11 @@ it('adapts omitted, plain, nested signal, resource and query sources without tru
   imports: [MagicScrollDirective, ScrollAnchorDirective],
   template: `<div class="container" [style.overflow-y]="overflow()">
     <div magicScroll [scrollSource]="source()" [scrollOptions]="options()">
-      <section id="item-1"></section>
+      <section id="item-1">
+        @if (showLocal()) {
+          <textarea id="note" scrollAnchor scrollAnchorVisibility="local"></textarea>
+        }
+      </section>
       <section id="item-2"></section>
       <section id="other" scrollAnchor></section>
       <section [scrollAnchor]="explicitId()"></section>
@@ -236,9 +243,40 @@ class Host {
   readonly source = signal<ScrollSource>(undefined);
   readonly options = signal<MagicScrollOptions>({ anchorPrefixes: ['item-'] });
   readonly overflow = signal('auto');
+  readonly showLocal = signal(false);
   readonly explicitId = signal('explicit');
   readonly scroll = viewChild.required(MagicScrollDirective);
 }
+
+@Component({
+  imports: [ScrollAnchorDirective],
+  template: `<div id="public" scrollAnchor></div>
+    <textarea [scrollAnchor]="anchorId()" [scrollAnchorVisibility]="visibility()"></textarea>`,
+})
+class AnchorVisibilityHost {
+  readonly anchorId = signal('note');
+  readonly visibility = signal<ScrollAnchorVisibility>('local');
+}
+
+it('keeps public visibility by default and reflects bound IDs and visibility changes', () => {
+  const fixture = TestBed.createComponent(AnchorVisibilityHost);
+  fixture.detectChanges();
+
+  const publicElement = fixture.nativeElement.querySelector('#public') as HTMLElement;
+  const localElement = fixture.nativeElement.querySelector('#note') as HTMLElement;
+  expect(publicElement.hasAttribute('data-scroll-anchor')).toBe(true);
+  expect(publicElement.hasAttribute('data-scroll-anchor-visibility')).toBe(false);
+  expect(localElement.id).toBe('note');
+  expect(localElement.getAttribute('data-scroll-anchor-visibility')).toBe('local');
+
+  fixture.componentInstance.anchorId.set('updated-note');
+  fixture.componentInstance.visibility.set('public');
+  fixture.detectChanges();
+
+  const updatedElement = fixture.nativeElement.querySelector('#updated-note') as HTMLElement;
+  expect(updatedElement.hasAttribute('data-scroll-anchor')).toBe(true);
+  expect(updatedElement.hasAttribute('data-scroll-anchor-visibility')).toBe(false);
+});
 
 function setup(fragment: string | null = 'item-1', initialId?: number) {
   const routeFragment = new BehaviorSubject(fragment);
@@ -374,6 +412,111 @@ it('returns to idle when a completed navigation removes the route fragment', () 
   });
 });
 
+it('redirects a delayed incoming local fragment to its public ancestor', async () => {
+  const { host, render, scroll, router } = setup('note');
+  host.source.set([]);
+  render();
+  expect(scroll.scroll).not.toHaveBeenCalled();
+
+  host.showLocal.set(true);
+  render();
+  await Promise.resolve();
+  render();
+
+  expect(scroll.scroll).toHaveBeenCalledExactlyOnceWith('item-1', expect.anything());
+  expect(host.scroll().liveAnchor()).toBe('item-1');
+  expect(host.scroll().activeAnchor()).toBe('item-1');
+  expect(host.scroll().restorationStatus()).toEqual({
+    state: 'restored',
+    revision: 0,
+    destination: 'item-1',
+  });
+  expect(router.createUrlTree).toHaveBeenCalledWith(
+    [],
+    expect.objectContaining({ fragment: 'item-1', queryParamsHandling: 'preserve' }),
+  );
+});
+
+it('finishes a local incoming fragment without scrolling when it has no public ancestor', async () => {
+  const { host, region, render, scroll, router } = setup('note');
+  host.source.set([]);
+  render();
+
+  const localField = document.createElement('textarea');
+  localField.id = 'note';
+  localField.setAttribute('data-scroll-anchor', '');
+  localField.setAttribute('data-scroll-anchor-visibility', 'local');
+  region.append(localField);
+  await Promise.resolve();
+  render();
+
+  expect(scroll.scroll).not.toHaveBeenCalled();
+  expect(router.createUrlTree).not.toHaveBeenCalled();
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+  expect(host.scroll().restorationStatus()).toEqual({ state: 'idle', revision: 0 });
+
+  const laterPublicSection = document.createElement('section');
+  laterPublicSection.id = 'article';
+  laterPublicSection.setAttribute('data-scroll-anchor', '');
+  region.append(laterPublicSection);
+  laterPublicSection.append(localField);
+  await Promise.resolve();
+  render();
+  expect(scroll.scroll).not.toHaveBeenCalled();
+});
+
+it('redirects a local fragment restored by Back navigation using the same public ancestor rule', () => {
+  const { host, render, scroll, router, routeFragment } = setup('item-2', 1);
+  host.source.set([]);
+  host.showLocal.set(true);
+  render();
+  scroll.scroll.mockClear();
+  router.createUrlTree.mockClear();
+
+  const url = '/test?query=1#note';
+  router.setNavigation({}, 'popstate', 2);
+  routeFragment.next('note');
+  router.events.next(new NavigationEnd(2, url, url));
+  router.finishNavigation();
+  render();
+
+  expect(scroll.scroll).toHaveBeenCalledExactlyOnceWith('item-1', expect.anything());
+  expect(host.scroll().restorationStatus()).toEqual({
+    state: 'restored',
+    revision: 1,
+    destination: 'item-1',
+  });
+  expect(router.createUrlTree).toHaveBeenCalledWith(
+    [],
+    expect.objectContaining({ fragment: 'item-1' }),
+  );
+});
+
+it('does not redirect a local fragment after the user cancels restoration', () => {
+  const { host, container, render, scroll, router, routeFragment } = setup('item-2');
+  const loading = signal(true);
+  const data = signal<unknown[] | undefined>(undefined);
+  host.source.set({ data, isLoading: loading });
+  host.showLocal.set(true);
+  render();
+
+  routeFragment.next('note');
+  render();
+  container.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 100 }));
+  data.set([]);
+  loading.set(false);
+  render();
+
+  expect(scroll.scroll).not.toHaveBeenCalled();
+  expect(router.createUrlTree).not.toHaveBeenCalled();
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+  expect(host.scroll().restorationStatus()).toMatchObject({
+    state: 'cancelled',
+    destination: 'note',
+    reason: 'user-interaction',
+  });
+});
+
 it('publishes an explicit successful scroll as a restored new destination', () => {
   const { host, render } = setup('item-1');
   host.source.set([1]);
@@ -385,6 +528,240 @@ it('publishes an explicit successful scroll as a restored new destination', () =
     revision: 1,
     destination: 'item-2',
   });
+});
+
+it('keeps a local scroll target live while publishing only its public ancestor', () => {
+  const { host, region, render, router } = setup('item-2');
+  host.source.set([]);
+  host.showLocal.set(true);
+  render();
+
+  expect(host.scroll().scrollTo('note')).toBe(true);
+  expect(host.scroll().liveAnchor()).toBe('note');
+  expect(host.scroll().activeAnchor()).toBe('item-1');
+  expect(host.scroll().restorationStatus()).toEqual({
+    state: 'restored',
+    revision: 1,
+    destination: 'note',
+  });
+
+  TestBed.tick();
+  expect(router.createUrlTree).toHaveBeenCalledWith(
+    [],
+    expect.objectContaining({ fragment: 'item-1' }),
+  );
+  expect(router.createUrlTree).not.toHaveBeenCalledWith(
+    [],
+    expect.objectContaining({ fragment: 'note' }),
+  );
+
+  router.createUrlTree.mockClear();
+  router.navigateByUrl.mockClear();
+  expect(host.scroll().scrollTo('note')).toBe(true);
+  TestBed.tick();
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+  region.append(region.querySelector<HTMLElement>('#note')!);
+  expect(host.scroll().scrollTo('note')).toBe(true);
+  TestBed.tick();
+  expect(host.scroll().liveAnchor()).toBe('note');
+  expect(host.scroll().activeAnchor()).toBe('item-1');
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+});
+
+it('rechecks public visibility before publishing a deferred local scroll target', async () => {
+  const { host, region, render, router } = setup('item-2');
+  host.source.set([]);
+  host.showLocal.set(true);
+  render();
+  router.setNavigation({}, 'imperative', 2);
+
+  expect(host.scroll().scrollTo('note')).toBe(true);
+  render();
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+  region
+    .querySelector<HTMLElement>('#item-1')!
+    .setAttribute('data-scroll-anchor-visibility', 'local');
+  router.finishNavigation();
+  router.events.next(new NavigationCancel(2, router.url, 'navigation cancelled'));
+  await Promise.resolve();
+  render();
+
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+  expect(host.scroll().activeAnchor()).toBe('item-2');
+});
+
+it('rejects a deferred fragment when its public target is removed before publication', async () => {
+  const { host, region, render, router } = setup('item-2');
+  host.source.set([]);
+  host.showLocal.set(true);
+  render();
+  router.setNavigation({}, 'imperative', 2);
+
+  expect(host.scroll().scrollTo('note')).toBe(true);
+  render();
+  region.querySelector<HTMLElement>('#item-1')!.remove();
+  router.finishNavigation();
+  router.events.next(new NavigationCancel(2, router.url, 'navigation cancelled'));
+  await Promise.resolve();
+  render();
+
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+  expect(host.scroll().activeAnchor()).toBe('item-2');
+});
+
+it('keeps local scroll-spy measurements live while debouncing the public ancestor', async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { host, container, region, render, router } = setup(null);
+  host.options.set({ anchorPrefixes: ['item-'], debounceTime: 0 });
+  host.source.set([]);
+  host.showLocal.set(true);
+  render();
+
+  region.querySelector<HTMLElement>('#item-1')!.getBoundingClientRect = () => rect(110);
+  region.querySelector<HTMLElement>('#item-2')!.getBoundingClientRect = () => rect(200);
+  region.querySelector<HTMLElement>('#note')!.getBoundingClientRect = () => rect(100);
+  container.dispatchEvent(new Event('scroll'));
+
+  expect(host.scroll().liveAnchor()).toBe('note');
+  expect('set' in host.scroll().liveAnchor).toBe(false);
+  await vi.advanceTimersByTimeAsync(0);
+  render();
+
+  expect(host.scroll().activeAnchor()).toBe('item-1');
+  expect(router.createUrlTree).toHaveBeenCalledWith(
+    [],
+    expect.objectContaining({ fragment: 'item-1' }),
+  );
+  expect(router.createUrlTree).not.toHaveBeenCalledWith(
+    [],
+    expect.objectContaining({ fragment: 'note' }),
+  );
+
+  router.createUrlTree.mockClear();
+  router.navigateByUrl.mockClear();
+  region.append(region.querySelector<HTMLElement>('#note')!);
+  container.dispatchEvent(new Event('scroll'));
+  expect(host.scroll().liveAnchor()).toBe('note');
+  await vi.advanceTimersByTimeAsync(0);
+  render();
+
+  expect(host.scroll().activeAnchor()).toBe('item-1');
+  expect(router.createUrlTree).not.toHaveBeenCalled();
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+});
+
+it('skips local layout preservation when its measured element is replaced before the frame', async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { host, container, region, render, scroll } = setup(null);
+  host.options.set({
+    anchorPrefixes: ['item-'],
+    preserveOnResize: true,
+    debounceTime: 0,
+  });
+  host.source.set([]);
+  host.showLocal.set(true);
+  render();
+
+  region.querySelector<HTMLElement>('#item-1')!.getBoundingClientRect = () => rect(110);
+  region.querySelector<HTMLElement>('#item-2')!.getBoundingClientRect = () => rect(200);
+  const note = region.querySelector<HTMLElement>('#note')!;
+  note.getBoundingClientRect = () => rect(100);
+  container.dispatchEvent(new Event('scroll'));
+  await vi.advanceTimersByTimeAsync(0);
+  render();
+  expect(host.scroll().liveAnchor()).toBe('note');
+
+  scroll.scroll.mockClear();
+  window.dispatchEvent(new Event('resize'));
+  const replacement = document.createElement('textarea');
+  replacement.id = 'note';
+  replacement.setAttribute('data-scroll-anchor', '');
+  replacement.setAttribute('data-scroll-anchor-visibility', 'local');
+  replacement.getBoundingClientRect = () => rect(100);
+  note.replaceWith(replacement);
+  await vi.advanceTimersToNextFrame();
+  render();
+
+  expect(scroll.scroll).not.toHaveBeenCalled();
+  expect(host.scroll().liveAnchor()).toBe('note');
+});
+
+it('preserves a local target when the measured element still belongs to the region', async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { host, container, region, render, scroll } = setup(null);
+  host.options.set({ anchorPrefixes: ['item-'], preserveOnResize: true, debounceTime: 0 });
+  host.source.set([]);
+  host.showLocal.set(true);
+  render();
+
+  region.querySelector<HTMLElement>('#item-1')!.getBoundingClientRect = () => rect(110);
+  region.querySelector<HTMLElement>('#item-2')!.getBoundingClientRect = () => rect(200);
+  region.querySelector<HTMLElement>('#note')!.getBoundingClientRect = () => rect(100);
+  container.dispatchEvent(new Event('scroll'));
+  await vi.advanceTimersByTimeAsync(0);
+  render();
+  scroll.scroll.mockClear();
+
+  let scheduledFrame: FrameRequestCallback | undefined;
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+    scheduledFrame = callback;
+    return 1;
+  });
+  window.dispatchEvent(new Event('resize'));
+  expect(scheduledFrame).toBeDefined();
+  scheduledFrame!(0);
+  render();
+
+  expect(scroll.scroll).toHaveBeenCalledWith('note', expect.anything());
+  expect(scroll.scroll.mock.results.at(-1)?.value).toBe(true);
+
+  await vi.advanceTimersByTimeAsync(0);
+  render();
+  scroll.scroll.mockReturnValue(false);
+  scheduledFrame = undefined;
+  window.dispatchEvent(new Event('resize'));
+  expect(scheduledFrame).toBeDefined();
+  scheduledFrame!(0);
+  expect(scroll.scroll.mock.results.at(-1)?.value).toBe(false);
+});
+
+it('skips layout preservation when the local target is already gone before scheduling', async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const { host, container, region, render, scroll } = setup(null);
+  host.options.set({ anchorPrefixes: ['item-'], preserveOnResize: true, debounceTime: 0 });
+  host.source.set([]);
+  host.showLocal.set(true);
+  render();
+
+  region.querySelector<HTMLElement>('#item-1')!.getBoundingClientRect = () => rect(110);
+  region.querySelector<HTMLElement>('#item-2')!.getBoundingClientRect = () => rect(200);
+  region.querySelector<HTMLElement>('#note')!.getBoundingClientRect = () => rect(100);
+  container.dispatchEvent(new Event('scroll'));
+  await vi.advanceTimersByTimeAsync(0);
+  render();
+  expect(host.scroll().liveAnchor()).toBe('note');
+
+  scroll.scroll.mockClear();
+  region.querySelector<HTMLElement>('#note')!.remove();
+  window.dispatchEvent(new Event('resize'));
+  await vi.advanceTimersToNextFrame();
+  render();
+
+  expect(scroll.scroll).not.toHaveBeenCalled();
 });
 
 it('does not complete a stale same-fragment restore after Back navigation starts', () => {

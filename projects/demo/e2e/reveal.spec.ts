@@ -502,7 +502,7 @@ test('Space activates the lookup button without canceling its pending project at
 test('the scenario flow supports Tab and Enter from the main menu', async ({ page }) => {
   await page.goto('/');
   const revealLink = page.getByRole('link', { name: 'Reveal', exact: true });
-  for (let index = 0; index < 7; index += 1) {
+  for (let index = 0; index < 8; index += 1) {
     await page.keyboard.press('Tab');
   }
   await expect(revealLink).toBeFocused();

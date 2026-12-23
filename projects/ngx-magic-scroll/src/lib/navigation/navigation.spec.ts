@@ -141,7 +141,10 @@ function createWriterRouter() {
   };
 }
 
-function setupWriter(initialFragment = 'original') {
+function setupWriter(
+  initialFragment = 'original',
+  canPublish?: (value: string | null | undefined) => boolean,
+) {
   const routeFragment = new BehaviorSubject<string | null>(initialFragment);
   const router = createWriterRouter();
   TestBed.configureTestingModule({
@@ -153,7 +156,7 @@ function setupWriter(initialFragment = 'original') {
       { provide: Router, useValue: router },
     ],
   });
-  const fragment = TestBed.runInInjectionContext(linkedRouteFragment);
+  const fragment = TestBed.runInInjectionContext(() => linkedRouteFragment(canPublish));
   TestBed.tick();
   return { fragment, routeFragment, router };
 }
@@ -280,7 +283,28 @@ describe('ScrollService', () => {
     });
   });
 
-  it('skips redundant scrollTo when container is already aligned within 1px delta', () => {
+  it('corrects instant scroll offsets larger than half a pixel in either direction', () => {
+    const service = TestBed.inject(ScrollService);
+
+    for (const delta of [0.875, -0.875]) {
+      const container = element(`fractional-container-${delta}`, 100, 600);
+      Object.defineProperties(container, {
+        clientHeight: { configurable: true, value: 500 },
+        scrollHeight: { configurable: true, value: 2000 },
+        scrollTop: { configurable: true, writable: true, value: 200 },
+      });
+      container.scrollTo = vi.fn();
+      const target = element(`fractional-target-${delta}`, 120 + delta);
+
+      expect(service.scroll(target.id, { scrollable: container, topOffset: 20 })).toBe(true);
+      expect(container.scrollTo).toHaveBeenCalledWith({
+        top: 200 + delta,
+        behavior: 'instant',
+      });
+    }
+  });
+
+  it('skips redundant scrollTo when container is already aligned within half a pixel', () => {
     const service = TestBed.inject(ScrollService);
     const container = element('container', 100, 600);
     Object.defineProperty(container, 'clientHeight', { value: 500, configurable: true });
@@ -292,8 +316,8 @@ describe('ScrollService', () => {
     });
     container.scrollTo = vi.fn();
 
-    // Target is already at containerTop (100) + topOffset (20) = 120 (delta = 0)
-    element('aligned-target', 120, 150);
+    // The target is within half a pixel of containerTop (100) + topOffset (20) = 120.
+    element('aligned-target', 120.375, 150.375);
     expect(
       service.scroll('aligned-target', {
         scrollable: container,
@@ -1224,6 +1248,50 @@ describe('route fragment', () => {
     ).toBe(false);
     expect(isLibraryNavigation(createNavigation('/a', { state: tag }, 'popstate'))).toBe(false);
     expect(isLibraryNavigation(createNavigation('/a', { info: tag }, 'popstate'))).toBe(true);
+  });
+
+  it('publishes a fragment when its publication guard allows the target', () => {
+    const canPublish = vi.fn((value: string | null | undefined) => value === 'allowed');
+    const { fragment, router } = setupWriter('original', canPublish);
+
+    fragment.setScrollSpy('allowed');
+    TestBed.tick();
+
+    expect(canPublish).toHaveBeenCalledExactlyOnceWith('allowed');
+    expect(router.navigateByUrl).toHaveBeenCalledOnce();
+  });
+
+  it('discards a denied fragment write and restores the current route fragment', () => {
+    const canPublish = vi.fn(() => false);
+    const { fragment, routeFragment, router } = setupWriter('original', canPublish);
+
+    fragment.setScrollSpy('denied');
+    TestBed.tick();
+
+    expect(canPublish).toHaveBeenCalledExactlyOnceWith('denied');
+    expect(fragment()).toBe('original');
+    expect(routeFragment.value).toBe('original');
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+  });
+
+  it('rechecks a deferred fragment write when a foreign navigation completes', async () => {
+    const canPublish = vi.fn(() => false);
+    const { fragment, routeFragment, router } = setupWriter('original', canPublish);
+    router.currentNavigation.set(createNavigation(router.url));
+
+    fragment.setScrollSpy('deferred-denied');
+    TestBed.tick();
+    expect(canPublish).not.toHaveBeenCalled();
+
+    router.currentNavigation.set(null);
+    router.events.next(new NavigationCancel(1, router.url, 'navigation cancelled'));
+    await Promise.resolve();
+    TestBed.tick();
+
+    expect(canPublish).toHaveBeenCalledExactlyOnceWith('deferred-denied');
+    expect(fragment()).toBe('original');
+    expect(routeFragment.value).toBe('original');
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
   });
 
   it('discards a pending spy signal write but preserves an intentional fragment write', () => {

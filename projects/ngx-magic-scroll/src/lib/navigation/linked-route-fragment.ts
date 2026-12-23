@@ -23,6 +23,8 @@ export const MAGIC_SCROLL_ORIGIN_SCROLL_SPY = 'scroll-spy';
 type FragmentValue = string | null | undefined;
 type FragmentWriteOrigin = 'scroll-spy' | 'intentional';
 
+export type FragmentPublicationGuard = (value: FragmentValue) => boolean;
+
 interface PendingFragmentWrite {
   readonly value: FragmentValue;
   readonly origin: FragmentWriteOrigin;
@@ -84,7 +86,7 @@ function pathKey(router: Router, url: string): string {
  * }
  * ```
  */
-export function linkedRouteFragment(): LinkedRouteFragment {
+export function linkedRouteFragment(canPublish?: FragmentPublicationGuard): LinkedRouteFragment {
   const route = inject(ActivatedRoute);
   const router = inject(Router);
   const destroyRef = inject(DestroyRef);
@@ -176,6 +178,14 @@ export function linkedRouteFragment(): LinkedRouteFragment {
   }
 
   function publish(value: string | null | undefined): void {
+    if (canPublish && !untracked(() => canPublish(value))) {
+      pendingWrite = undefined;
+      deferredWrite = undefined;
+      deferredPath = undefined;
+      actualFragment.set(untracked(fragment));
+      return;
+    }
+
     const tree = router.createUrlTree([], {
       relativeTo: route,
       fragment: value ?? undefined,

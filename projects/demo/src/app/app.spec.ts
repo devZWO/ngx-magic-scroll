@@ -6,7 +6,7 @@ import { App } from './app';
 @Component({ template: '' })
 class CancelledRoute {}
 
-it('offers the seven examples and renders the header mascot', async () => {
+it('offers the eight examples and renders the header mascot', async () => {
   TestBed.configureTestingModule({
     imports: [App],
     providers: [
@@ -16,7 +16,9 @@ it('offers the seven examples and renders the header mascot', async () => {
   const fixture = TestBed.createComponent(App);
   fixture.detectChanges();
   await fixture.whenStable();
-  const links = Array.from<HTMLAnchorElement>(fixture.nativeElement.querySelectorAll('nav a'));
+  const links = Array.from<HTMLAnchorElement>(
+    fixture.nativeElement.querySelectorAll('nav[aria-label="Examples"] a'),
+  );
   expect(links.map((link) => link.getAttribute('href'))).toEqual([
     '/document',
     '/navigation',
@@ -24,6 +26,7 @@ it('offers the seven examples and renders the header mascot', async () => {
     '/master-detail',
     '/destinations',
     '/responsive-grid',
+    '/local-anchors',
     '/reveal',
   ]);
   expect(fixture.nativeElement.querySelector('output[aria-live="polite"]')?.textContent).toBe('0');

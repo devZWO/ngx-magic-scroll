@@ -22,6 +22,15 @@ restoration in Chromium, Firefox and WebKit.
 
 Scroll-spy fragment writes yield to in-flight Router navigations, so scrolling cannot supersede a pending guard, resolver or lazy route load.
 
+## Local reading targets
+
+Mark an editor field with `scrollAnchorVisibility="local"` to keep it eligible as the live reading
+position without publishing its ID. `liveAnchor()` exposes that measured target; `activeAnchor()` and
+the URL continue to identify its nearest public ancestor in the same region. An external link to a
+rendered local field is redirected to that public section; without one, restoration ends without a
+scroll or URL change. See the [local anchors recipe](docs/src/content/docs/recipes/local-anchors.md)
+and try the [local anchors demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/local-anchors).
+
 ## Synchronous reveal
 
 Available since `1.5.0`.
