@@ -7,6 +7,10 @@ export interface AnchorRuleOptions {
 
 const LOCAL_ANCHOR_ATTRIBUTE = 'data-scroll-anchor-visibility';
 
+export function isLocalAnchor(element: HTMLElement): boolean {
+  return element.getAttribute(LOCAL_ANCHOR_ATTRIBUTE) === 'local';
+}
+
 /** Returns the anchor candidates owned by one scroll region. */
 export function getAnchorElements(host: HTMLElement, options: AnchorRuleOptions): HTMLElement[] {
   return Array.from(host.querySelectorAll<HTMLElement>('[id]')).filter((element) =>
@@ -36,10 +40,7 @@ export function getNearestPublicAnchor(
 ): HTMLElement | undefined {
   let candidate: HTMLElement | null = target;
   while (candidate && candidate !== host) {
-    if (
-      isEligibleAnchor(candidate, host, options) &&
-      candidate.getAttribute(LOCAL_ANCHOR_ATTRIBUTE) !== 'local'
-    ) {
+    if (isEligibleAnchor(candidate, host, options) && !isLocalAnchor(candidate)) {
       return candidate;
     }
     candidate = candidate.parentElement;

@@ -222,6 +222,7 @@ test('a real wheel immediately after fallback can publish the next scroll normal
 test('visible ID-less trigger is focused on Back without changing nested or document position', async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1280, height: 560 });
   await openReturnJourney(page);
   const trigger = page.getByTestId('skill-trigger');
   expect(await trigger.getAttribute('id')).toBeNull();
@@ -231,10 +232,15 @@ test('visible ID-less trigger is focused on Back without changing nested or docu
   const historyState = await page.evaluate(() => history.state);
   const revision = await page.getByLabel('Restoration revision').textContent();
   const nestedPosition = await page.locator('.reveal-viewport').evaluate((el) => el.scrollTop);
+  // A wrapped navigation bar can put the button below the document viewport. Complete
+  // Playwright's click preparation before measuring the position Back must preserve.
+  await trigger.scrollIntoViewIfNeeded();
+  await expect(trigger).toBeInViewport({ ratio: 1 });
   const documentPosition = await page.evaluate(() => window.scrollY);
 
   await trigger.click();
   await expect(page).toHaveURL(/inspector=skills/);
+  expect(await page.evaluate(() => window.scrollY)).toBe(documentPosition);
   await page.goBack();
   await expect(page).toHaveURL(/keep=yes#skills$/);
   await expect(page.getByLabel('Restoration state')).toHaveText('restored');

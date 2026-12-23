@@ -438,6 +438,7 @@ it('redirects a delayed incoming local fragment to its public ancestor', async (
 });
 
 it('finishes a local incoming fragment without scrolling when it has no public ancestor', async () => {
+  vi.useFakeTimers();
   const { host, region, render, scroll, router } = setup('note');
   host.source.set([]);
   render();
@@ -462,7 +463,13 @@ it('finishes a local incoming fragment without scrolling when it has no public a
   laterPublicSection.append(localField);
   await Promise.resolve();
   render();
+  host.source.set([1]);
+  render();
+  window.dispatchEvent(new Event('resize'));
+  vi.advanceTimersToNextFrame();
   expect(scroll.scroll).not.toHaveBeenCalled();
+  expect(host.scroll().liveAnchor()).toBeNull();
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
 });
 
 it('redirects a local fragment restored by Back navigation using the same public ancestor rule', () => {
@@ -655,6 +662,79 @@ it('keeps local scroll-spy measurements live while debouncing the public ancesto
   expect(router.navigateByUrl).not.toHaveBeenCalled();
 });
 
+it.each(['resize', 'data change'])('remeasures a local field replaced before %s', (change) => {
+  vi.useFakeTimers();
+  const { host, container, region, render, scroll } = setup(null);
+  host.source.set([]);
+  host.showLocal.set(true);
+  render();
+
+  const note = region.querySelector<HTMLElement>('#note')!;
+  note.getBoundingClientRect = () => rect(103);
+  container.dispatchEvent(new Event('scroll'));
+  expect(host.scroll().liveAnchor()).toBe('note');
+
+  const replacement = document.createElement('textarea');
+  replacement.id = 'note';
+  replacement.setAttribute('data-scroll-anchor', '');
+  replacement.setAttribute('data-scroll-anchor-visibility', 'local');
+  replacement.getBoundingClientRect = () => rect(350);
+  note.replaceWith(replacement);
+  if (change === 'resize') {
+    window.dispatchEvent(new Event('resize'));
+    vi.advanceTimersToNextFrame();
+  } else {
+    host.source.set([1]);
+    render();
+  }
+
+  expect(scroll.scroll).not.toHaveBeenCalled();
+  expect(host.scroll().liveAnchor()).toBe('item-1');
+  host.source.set([2]);
+  render();
+  expect(scroll.scroll).toHaveBeenCalledExactlyOnceWith(
+    'item-1',
+    expect.objectContaining({ displacement: 10 }),
+  );
+});
+
+it('preserves the original scrollTo field but not a new instance with the same ID', () => {
+  const { host, region, render, scroll } = setup(null);
+  host.source.set([]);
+  host.showLocal.set(true);
+  render();
+  const note = region.querySelector<HTMLElement>('#note')!;
+  expect(host.scroll().scrollTo('note', { behavior: 'instant' })).toBe(true);
+  scroll.scroll.mockClear();
+  host.source.set([1]);
+  render();
+  expect(scroll.scroll).toHaveBeenCalledExactlyOnceWith(
+    'note',
+    expect.objectContaining({ displacement: 0 }),
+  );
+
+  note.replaceWith(note.cloneNode());
+  host.source.set([2]);
+  render();
+  expect(scroll.scroll).toHaveBeenCalledTimes(1);
+  expect(host.scroll().liveAnchor()).toBe('item-1');
+});
+
+it('drops a removed scrollTo target even when no other anchor is visible', () => {
+  vi.useFakeTimers();
+  const { host, region, render, scroll } = setup(null);
+  host.source.set([]);
+  host.showLocal.set(true);
+  render();
+  expect(host.scroll().scrollTo('note', { behavior: 'instant' })).toBe(true);
+  scroll.scroll.mockClear();
+  window.dispatchEvent(new Event('resize'));
+  region.replaceChildren();
+  vi.advanceTimersToNextFrame();
+  expect(scroll.scroll).not.toHaveBeenCalled();
+  expect(host.scroll().liveAnchor()).toBeNull();
+});
+
 it('skips local layout preservation when its measured element is replaced before the frame', async () => {
   vi.useFakeTimers();
   onTestFinished(() => {
@@ -762,6 +842,7 @@ it('skips layout preservation when the local target is already gone before sched
   render();
 
   expect(scroll.scroll).not.toHaveBeenCalled();
+  expect(host.scroll().liveAnchor()).toBe('item-1');
 });
 
 it('does not complete a stale same-fragment restore after Back navigation starts', () => {
