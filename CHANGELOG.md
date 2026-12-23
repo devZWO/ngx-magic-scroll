@@ -1,5 +1,22 @@
 # Changelog
 
+## Release v1.6.0 (2026-12-23)
+
+### Features
+
+- Add opt-in local anchors with `scrollAnchorVisibility="local"` and the exported `ScrollAnchorVisibility` type. Local fields remain eligible reading and layout-preservation targets, while the default remains `public`.
+- Expose the read-only `MagicScrollDirective.liveAnchor()` signal for the measured reading target; `activeAnchor()` continues to represent the fragment-related anchor.
+- Add a [local anchors recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/local-anchors/) and an [interactive demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/local-anchors) showing the live field position separately from the shareable URL fragment.
+
+### Behavioral Changes
+
+- Publish and restore local targets through the nearest eligible public ancestor in the same scroll region. A recognized incoming local fragment is replaced with that public section; if no eligible public ancestor exists, the URL is left unchanged and the incoming local target does not scroll.
+- `scrollTo()` keeps a local field as its position target and focuses it only when requested. Layout preservation tracks the actual target, while `reveal()` remains URL-, focus-, and restoration-status-neutral.
+
+### Upgrading from 1.5.4
+
+No code changes are required. Existing anchors remain public by default. Opt into local behavior with `scrollAnchorVisibility="local"`; use `liveAnchor()` for the current measured reading target and `activeAnchor()` for fragment-related state. A local target needs a rendered, eligible public ancestor in its region to produce a shareable fragment.
+
 ## Release v1.5.4 (2026-12-06)
 
 ### Bug Fixes & Behavioral Changes
