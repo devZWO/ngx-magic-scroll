@@ -9,7 +9,7 @@ This guide provides compact, high-density reference instructions for AI agents a
 
 - **Package**: `@devzwo/ngx-magic-scroll`
 - **Framework Support**: Angular `^22.2.0`, RxJS `^7.8.0`
-- **Versioned APIs**: `MagicScrollDirective.reveal()` is available from `1.5.0`; verify the installed package version before using it.
+- **Versioned APIs**: `MagicScrollDirective.reveal()` is available from `1.5.0`; local anchors, `ScrollAnchorVisibility`, and `MagicScrollDirective.liveAnchor()` are available from `1.6.0`. Verify the installed package version before using them.
 - **Prerequisites**: Angular Router enabled (`provideRouter(...)` in `app.config.ts`) for fragment synchronization and history restoration.
 - **Conventions**: Angular standalone components (do not set `standalone: true` in `@Component`), signal inputs/outputs, and native control flow (`@if`, `@for`).
 
@@ -65,6 +65,7 @@ Select the appropriate recipe and configuration based on application requirement
 | **Continuous Document / Passive Sort**   | [Responsive Grid](../../recipes/responsive-grid/)                                                                  | Region options: `restoreOnDataChange: false`, `preserveOnLayoutChange: false`; do not call a scroll method |
 | **Independent List / Sort Reset**        | [Responsive Grid](../../recipes/responsive-grid/)                                                                  | Since `1.3.0`: `scroll.resetToStartAfter(update)` only from the user action that requests the reset        |
 | **Fallback / Return without Navigation** | [Reveal an application-selected fallback](../../recipes/scroll-to-anchor/#reveal-an-application-selected-fallback) | Since `1.5.0`: `scroll.reveal(target)` for rendered content; preserves URL, focus, and restoration         |
+| **Local Reading Targets**                | [Local Anchors](../../recipes/local-anchors/)                                                                      | Since `1.6.0`: `scrollAnchorVisibility="local"`; use `liveAnchor()` for the measured target               |
 
 ## Core Integration Rules & Common Pitfalls
 
@@ -78,6 +79,7 @@ Select the appropriate recipe and configuration based on application requirement
 - **Containment**: Every anchor element belongs strictly to its closest parent `[magicScroll]` region. A parent scroll instance cannot scroll to anchors inside a nested scroll region.
 - **Stability**: Anchor `id` attributes must be globally unique across the document and remain stable between renders.
 - **Selective Anchors**: Use `[scrollOptions]="{ anchorSelection: 'explicit' }"` with `[scrollAnchor]` to select only marked elements. To filter implicit IDs by prefix instead, set `anchorPrefixes` in `scrollOptions`.
+- **Local Targets (`1.6.0+`)**: `scrollAnchorVisibility` applies to an explicit `[scrollAnchor]` and defaults to `"public"`. A `"local"` target still participates in reading-position measurement and layout preservation, but its ID is not published as a fragment. A fragment uses only the nearest eligible public DOM ancestor in the same region; local and excluded ancestors are skipped, with no sibling or outer-region fallback. Without such an ancestor, the URL is unchanged and a recognized incoming local fragment does not scroll. An unrendered field cannot yet be identified as local and follows the ordinary bounded retry for unknown targets.
 
 ### 3. Accessible Focus Transfer
 
@@ -107,11 +109,17 @@ See the [content-update guide](../../concepts/responsive-reading-position/) for 
 - **Result and side effects**: It scrolls instantly using the owning region's offsets and returns `true` only when the container moves. It returns `false` for a visible, scroll-limited, invalid, missing, detached, unrendered, or foreign-region target. It does not focus the target, update the URL/history, or change `restorationStatus()`; focus the control yourself with `focus({ preventScroll: true })` when needed.
 - **Asynchronous safety**: For a missing deep-link target, capture its pending destination and revision and recheck both after the fallback renders. For a return flow, validate the original history-entry identity and matching `restored` destination/revision before focusing and revealing the control. See the [type-checked reveal recipe](../../recipes/scroll-to-anchor/#reveal-an-application-selected-fallback).
 
+### 7. Local reading targets and public fragments (`1.6.0+`)
+
+- Mark a field with `[scrollAnchor]` and `scrollAnchorVisibility="local"` to keep it as the live position target while sharing only its nearest eligible public ancestor's fragment. The default visibility remains `"public"`.
+- Read `liveAnchor()` for the measured reading target; `activeAnchor()` remains the fragment-related state. `scrollTo()` does not focus a local field unless called with `{ focus: true }`.
+- Use the [local anchors recipe](../../recipes/local-anchors/) for the complete example and incoming-link behavior. `reveal()` remains a separate URL-, focus-, and restoration-status-neutral operation.
+
 ## Upgrade & Migration Workflow
 
 When updating `@devzwo/ngx-magic-scroll` in an existing project:
 
 1. **Verify Installed Version**: Check the resolved version of `@devzwo/ngx-magic-scroll` in the lockfile or installed package. Do not generate calls to APIs that version does not expose.
-2. **Review Changelog**: Check the [Changelog](../../CHANGELOG.md) for version-specific notes. Upgrading from `1.4.0` to `1.5.0` requires no code changes; use `reveal()` only when the installed version is `1.5.0` or later.
+2. **Review Changelog**: Check the [Changelog](../../CHANGELOG.md) for version-specific notes. Upgrading from `1.5.4` to `1.6.0` requires no code changes; local targets are opt-in, and `liveAnchor()` and `ScrollAnchorVisibility` require `1.6.0` or later. Use `reveal()` only when the installed version is `1.5.0` or later.
 3. **Check Older Migration Guides When Applicable**: For example, consult the [v1.0 to v1.1 guide](../../migrations/v1.0-to-v1.1.md) only when the upgrade crosses that version boundary.
 4. **Run Project Validation**: Verify template compilation and unit tests with `ng build` / `pnpm test`.
