@@ -184,6 +184,7 @@ flowchart LR
 
 ```ts
 import { afterRenderEffect, Component, computed, inject, signal, viewChild } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   MagicScrollDirective,
@@ -224,7 +225,11 @@ export class PublicAnchorLinkComponent {
 
   readonly editorOpen = signal(true);
   readonly publicAnchorId = signal<string | null>(null);
+  readonly routeQueryParams = toSignal(this.route.queryParams, {
+    initialValue: this.route.snapshot.queryParams,
+  });
   readonly sectionUrl = computed(() => {
+    this.routeQueryParams();
     const fragment = this.publicAnchorId();
     return fragment
       ? this.router.createUrlTree([], {

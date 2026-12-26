@@ -111,6 +111,33 @@ it('shows a real public link for independently selected fields and clears it on 
   expect(fixture.componentInstance.selectedShareTarget()).toBeNull();
 });
 
+it('keeps the displayed share URL in sync when route query parameters change', async () => {
+  const fixture = await setupExample();
+  const router = TestBed.inject(Router);
+  await router.navigateByUrl('/?filter=one');
+  await settle(fixture);
+  await openEditor(fixture);
+  await selectTarget(fixture, 'note-one');
+
+  const link = root(fixture).querySelector<HTMLAnchorElement>('.share-preview a')!;
+  const displayedUrl = () =>
+    root(fixture).querySelector('[aria-label="Shareable section link URL"]')?.textContent;
+  expect(link.getAttribute('href')).toContain('filter=one');
+  expect(displayedUrl()).toBe(link.getAttribute('href'));
+
+  await router.navigateByUrl('/?filter=two');
+  await settle(fixture);
+  expect(root(fixture).querySelector('.share-preview a')).toBe(link);
+  expect(link.getAttribute('href')).toContain('filter=two');
+  expect(displayedUrl()).toBe(link.getAttribute('href'));
+
+  await router.navigateByUrl('/');
+  await settle(fixture);
+  expect(root(fixture).querySelector('.share-preview a')).toBe(link);
+  expect(link.getAttribute('href')).not.toContain('filter=');
+  expect(displayedUrl()).toBe(link.getAttribute('href'));
+});
+
 it('explains why an unattached local field has no shareable section link', async () => {
   const fixture = await setupExample();
   await openEditor(fixture);

@@ -369,6 +369,9 @@ export class LocalAnchorsExample {
   readonly routeFragment = toSignal(this.route.fragment, {
     initialValue: this.route.snapshot.fragment,
   });
+  readonly routeQueryParams = toSignal(this.route.queryParams, {
+    initialValue: this.route.snapshot.queryParams,
+  });
   readonly liveAnchor = computed(() => this.scroll()?.liveAnchor() ?? null);
   readonly canInsertAboveCurrentTarget = computed(
     () => this.liveAnchor() === 'note-one' || this.liveAnchor() === 'note-two',
@@ -389,6 +392,7 @@ export class LocalAnchorsExample {
     });
 
     afterRenderEffect(() => {
+      this.routeQueryParams();
       this.shareableHref.set(this.shareableLink()?.nativeElement.getAttribute('href') ?? null);
     });
   }
