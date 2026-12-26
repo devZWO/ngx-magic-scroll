@@ -1850,7 +1850,6 @@ export class MagicScrollDirective {
   };
 
   private isWaitUserInteraction(event: Event): boolean {
-    if (event.type === 'keydown') return true;
     const target = event.target;
     if (!(target instanceof Element) || isEditableTarget(target)) return false;
     const owningRegion = target.closest('[magicScroll]');

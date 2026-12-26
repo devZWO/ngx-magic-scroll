@@ -873,6 +873,37 @@ it('waits through a hidden ancestor and resolves a zero-sized finite layout box 
   await expect(waiting).resolves.toEqual({ status: 'ready' });
 });
 
+it('accepts a visible anchor beneath an ancestor with hidden visibility', async () => {
+  const { host, container, region } = setup(null);
+  prepareWaitObservers();
+  container.style.visibility = 'hidden';
+  const target = region.querySelector<HTMLElement>('#item-2')!;
+  target.style.visibility = 'visible';
+  setLayoutBox(target);
+
+  await expect(
+    host.scroll().waitForAnchor('item-2', { signal: new AbortController().signal }),
+  ).resolves.toEqual({ status: 'ready' });
+});
+
+it('keeps a visible anchor pending when an ancestor removes its layout', async () => {
+  const { host, container, region } = setup(null);
+  prepareWaitObservers();
+  container.style.display = 'none';
+  const target = region.querySelector<HTMLElement>('#item-2')!;
+  target.style.visibility = 'visible';
+  setLayoutBox(target);
+  const controller = new AbortController();
+  const waiting = host.scroll().waitForAnchor('item-2', { signal: controller.signal });
+  let settled = false;
+  void waiting.then(() => (settled = true));
+  await Promise.resolve();
+  expect(settled).toBe(false);
+
+  controller.abort();
+  await expect(waiting).resolves.toEqual({ status: 'cancelled' });
+});
+
 it('returns cancelled during SSR without displacing a pending browser wait', async () => {
   const { host, region } = setup(null);
   prepareWaitObservers();
@@ -961,6 +992,33 @@ it('does not cancel on editable or foreign-region gestures but cancels on an opt
   expect(settled).toBe(false);
 
   container.dispatchEvent(new Event('touchmove', { bubbles: true }));
+  await expect(waiting).resolves.toEqual({ status: 'cancelled' });
+});
+
+it('does not cancel an opted-in wait for keyboard input from a foreign region', async () => {
+  const { host, region, render } = setup(null);
+  prepareWaitObservers();
+  host.showLocal.set(true);
+  render();
+  region.querySelector<HTMLElement>('#item-2')!.getClientRects = () => [] as unknown as DOMRectList;
+  const editable = region.querySelector<HTMLElement>('#note')!;
+  const foreignRegion = document.createElement('div');
+  foreignRegion.setAttribute('magicScroll', '');
+  region.append(foreignRegion);
+  const controller = new AbortController();
+  const waiting = host.scroll().waitForAnchor('item-2', {
+    signal: controller.signal,
+    cancelOnUserInteraction: true,
+  });
+
+  foreignRegion.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }));
+  editable.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }));
+  let settled = false;
+  void waiting.then(() => (settled = true));
+  await Promise.resolve();
+  expect(settled).toBe(false);
+
+  region.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }));
   await expect(waiting).resolves.toEqual({ status: 'cancelled' });
 });
 

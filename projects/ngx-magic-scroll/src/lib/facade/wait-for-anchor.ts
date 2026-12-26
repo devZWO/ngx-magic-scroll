@@ -64,15 +64,12 @@ function hasVisibleLayoutBox(element: HTMLElement, host: HTMLElement, document: 
     return false;
   }
 
+  if (view.getComputedStyle(element).visibility !== 'visible') return false;
+
   let ancestor: Element | null = element;
   while (ancestor) {
     const style = view.getComputedStyle(ancestor);
-    if (
-      style.display === 'none' ||
-      style.visibility === 'hidden' ||
-      style.visibility === 'collapse' ||
-      style.contentVisibility === 'hidden'
-    ) {
+    if (style.display === 'none' || style.contentVisibility === 'hidden') {
       return false;
     }
     ancestor = ancestor.parentElement;
