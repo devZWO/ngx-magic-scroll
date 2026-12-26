@@ -31,6 +31,13 @@ rendered local field is redirected to that public section; without one, restorat
 scroll or URL change. See the [local anchors recipe](docs/src/content/docs/recipes/local-anchors.md)
 and try the [local anchors demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/local-anchors).
 
+`scroll.resolvePublicAnchor(id)` returns the current public ID without `#`, or `null` when the target
+is unavailable or has no eligible public ancestor in its region. It is a read-only lookup: it does
+not scroll, focus, write URL/history, or wait for rendering. Use it to build an application-owned
+`RouterLink` only after the local target renders. Check the installed package declarations before
+using it; releases without this method should use an application-known public target or omit the
+link. See the [API reference](https://devzwo.github.io/ngx-magic-scroll/api/classes/magicscrolldirective/#resolvepublicanchor).
+
 ## Synchronous reveal
 
 Available since `1.5.0`.

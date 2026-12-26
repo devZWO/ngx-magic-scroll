@@ -162,11 +162,94 @@ For a local target, the library walks its DOM ancestors in the owning region and
 `reveal('note-one')` is a separate operation: it can reveal the rendered field without changing focus, the fragment or restoration status. Use it when the application—not the requested destination—chooses what to expose.
 
 ```mermaid
-graph LR
-  Field[Local editor field] -->|liveAnchor and position| Region[Scroll region]
-  Field -->|walk parentElement| Ancestor[Nearest eligible public ancestor]
-  Ancestor -->|replaceUrl fragment| URL[Shareable public section]
-  Field -. no public ancestor .-> Noop[No scroll or URL write for incoming local link]
+flowchart LR
+  subgraph region["Owning magicScroll region"]
+    subgraph article["Public article section"]
+      Public["Public anchor: article"]
+      subgraph editor["Nested local editor"]
+        Field["Local field: note-one"]
+      end
+    end
+  end
+  Field --> Resolve["resolvePublicAnchor('note-one')"]
+  Resolve -->|nearest eligible public ancestor| ID["article (without #)"]
+  Resolve -->|none in this region| Null["null"]
 ```
 
-Try the [interactive local anchors demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/local-anchors) to compare the live field position with the URL fragment. The demo also verifies layout preservation after content changes.
+## Build a share link for a local field
+
+`resolvePublicAnchor()` returns only an ID; the application remains responsible for creating a `UrlTree` and deciding whether to show a link. Query after the conditional editor has rendered. A `null` result is not retried or replaced by a sibling or outer-region anchor.
+
+<!-- recipe-check: resolve-public-anchor.ts -->
+
+```ts
+import { afterRenderEffect, Component, computed, inject, signal, viewChild } from '@angular/core';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import {
+  MagicScrollDirective,
+  ScrollAnchorDirective,
+  provideMagicScroll,
+} from '@devzwo/ngx-magic-scroll';
+
+@Component({
+  selector: 'app-public-anchor-link',
+  imports: [MagicScrollDirective, ScrollAnchorDirective, RouterLink],
+  providers: [provideMagicScroll()],
+  template: `
+    <button type="button" (click)="toggleEditor()">
+      {{ editorOpen() ? 'Close editor' : 'Open editor' }}
+    </button>
+
+    <div magicScroll role="region" aria-label="Article reading region">
+      <section id="article" scrollAnchor aria-labelledby="article-heading">
+        <h2 id="article-heading">Article</h2>
+        @if (editorOpen()) {
+          <label for="note-one">Reading note</label>
+          <textarea id="note-one" scrollAnchor scrollAnchorVisibility="local" rows="3"></textarea>
+        }
+      </section>
+    </div>
+
+    @if (sectionUrl(); as url) {
+      <a [routerLink]="url">Open the public article section</a>
+    } @else {
+      <p role="status">No public section link is available for this field.</p>
+    }
+  `,
+})
+export class PublicAnchorLinkComponent {
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly scroll = viewChild(MagicScrollDirective);
+
+  readonly editorOpen = signal(true);
+  readonly publicAnchorId = signal<string | null>(null);
+  readonly sectionUrl = computed(() => {
+    const fragment = this.publicAnchorId();
+    return fragment
+      ? this.router.createUrlTree([], {
+          relativeTo: this.route,
+          fragment,
+          queryParamsHandling: 'preserve',
+        })
+      : null;
+  });
+
+  constructor() {
+    afterRenderEffect(() => {
+      const targetId = this.editorOpen() ? 'note-one' : null;
+      this.publicAnchorId.set(
+        targetId ? (this.scroll()?.resolvePublicAnchor(targetId) ?? null) : null,
+      );
+    });
+  }
+
+  toggleEditor(): void {
+    this.editorOpen.update((open) => !open);
+  }
+}
+```
+
+This example uses the public `MagicScrollDirective` import, creates the URL relative to the current route, preserves existing query parameters, and renders an actual `RouterLink` only when an ID is available. If an application must create a link before the local field renders, it should choose a known public destination from its own data; otherwise, omit the link. See the [`resolvePublicAnchor()` API reference](../../api/classes/magicscrolldirective/#resolvepublicanchor), the [anchor concept](../../concepts/anchors/) and the [interactive local anchors demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/local-anchors).
+
+The demo compares the live field position with the URL fragment and verifies layout preservation after content changes.
