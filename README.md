@@ -45,6 +45,18 @@ unavailable-project fallback with visible and header-hidden inspector returns.
 
 In responsive row-based grids, resizing keeps the same card and its achievable distance from the reading line. Sorting can leave a continuous document in place or explicitly reset only an independent list with `resetToStartAfter()`. See the [responsive grid recipe](docs/src/content/docs/recipes/responsive-grid.md) or [try both layouts](https://devzwo.github.io/ngx-magic-scroll/demo/#/responsive-grid).
 
+## Wait for a rendered anchor
+
+Use `MagicScrollDirective.waitForAnchor()` when data is ready but a conditional target is not yet
+rendered or measurable. It reports `ready`, `cancelled`, or `superseded` without scrolling,
+focusing, fetching data, changing URL/history, or changing restoration state. Each wait requires an
+`AbortSignal`; the latest request wins within its region. After `ready`, check your request identity
+and signal, then call `scrollTo()` if navigation is still wanted—the target may have changed.
+
+This method is available only in package releases whose declarations expose it; older installed
+versions cannot use it. See the [wait-for-anchor recipe](docs/src/content/docs/recipes/wait-for-anchor.md)
+and [Drawer demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/drawer).
+
 ## Workspace
 
 - `projects/ngx-magic-scroll`: publishable `@devzwo/ngx-magic-scroll` library (the Angular project retains its original local name).

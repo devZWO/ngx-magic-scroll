@@ -65,7 +65,8 @@ Select the appropriate recipe and configuration based on application requirement
 | **Continuous Document / Passive Sort**   | [Responsive Grid](../../recipes/responsive-grid/)                                                                  | Region options: `restoreOnDataChange: false`, `preserveOnLayoutChange: false`; do not call a scroll method |
 | **Independent List / Sort Reset**        | [Responsive Grid](../../recipes/responsive-grid/)                                                                  | Since `1.3.0`: `scroll.resetToStartAfter(update)` only from the user action that requests the reset        |
 | **Fallback / Return without Navigation** | [Reveal an application-selected fallback](../../recipes/scroll-to-anchor/#reveal-an-application-selected-fallback) | Since `1.5.0`: `scroll.reveal(target)` for rendered content; preserves URL, focus, and restoration         |
-| **Local Reading Targets**                | [Local Anchors](../../recipes/local-anchors/)                                                                      | Since `1.6.0`: `scrollAnchorVisibility="local"`; use `liveAnchor()` for the measured target               |
+| **Local Reading Targets**                | [Local Anchors](../../recipes/local-anchors/)                                                                      | Since `1.6.0`: `scrollAnchorVisibility="local"`; use `liveAnchor()` for the measured target                |
+| **Data-Ready, Unrendered Target**        | [Wait for a rendered anchor](../../recipes/wait-for-anchor/)                                                       | `scroll.waitForAnchor(id, { signal })` reports readiness without navigating or scrolling                   |
 
 ## Core Integration Rules & Common Pitfalls
 
@@ -114,6 +115,14 @@ See the [content-update guide](../../concepts/responsive-reading-position/) for 
 - Mark a field with `[scrollAnchor]` and `scrollAnchorVisibility="local"` to keep it as the live position target while sharing only its nearest eligible public ancestor's fragment. The default visibility remains `"public"`.
 - Read `liveAnchor()` for the measured reading target; `activeAnchor()` remains the fragment-related state. `scrollTo()` does not focus a local field unless called with `{ focus: true }`.
 - Use the [local anchors recipe](../../recipes/local-anchors/) for the complete example and incoming-link behavior. `reveal()` remains a separate URL-, focus-, and restoration-status-neutral operation.
+
+### 8. Wait for a rendered anchor
+
+- **Version check**: Use `waitForAnchor()` only when the installed package's declarations expose the method. Older releases do not include it; no minimum version is assigned until the release mapping is known.
+- **Scope**: Call it when data is ready but a conditional target is not yet rendered or measurable. It searches only the directive's own region and does not fetch data, open a view, scroll, focus, update URL/history, or change `restorationStatus()`.
+- **Lifecycle**: Supply a required `AbortSignal`. Results are `ready`, `cancelled`, and `superseded`; a newer request replaces the previous one in that region, while other regions stay independent. Missing targets do not time out—abort if the application knows they will not render.
+- **After readiness**: `ready` is a measurement moment, not a reservation. Recheck request identity and the signal, then call `scrollTo()` if navigation is still wanted; it resolves the target again and may return `false`. User interaction cancellation is opt-in through `cancelOnUserInteraction`.
+- Keep this API separate from `scrollSource` and data preparation. See the [type-checked wait recipe](../../recipes/wait-for-anchor/). The recipe and readiness concept link to the interactive Drawer demo.
 
 ## Upgrade & Migration Workflow
 

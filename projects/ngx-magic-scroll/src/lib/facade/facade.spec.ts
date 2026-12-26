@@ -1,4 +1,4 @@
-import { Component, Injector, signal, viewChild } from '@angular/core';
+import { Component, Injector, signal, viewChild, viewChildren } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
 import { TestBed } from '@angular/core/testing';
 import {
@@ -27,6 +27,7 @@ import {
 import { NO_SCROLL_SOURCE, readScrollSource, ScrollSource } from './scroll-source';
 import { ScrollService, type ScrollOptions } from '../navigation/scroll-service';
 import { NearestAnchorProvider } from '../navigation/nearest-anchor.provider';
+import { createWaitForAnchorTask } from './wait-for-anchor';
 import {
   MAGIC_SCROLL_ORIGIN_KEY,
   MAGIC_SCROLL_ORIGIN_SCROLL_SPY,
@@ -46,10 +47,35 @@ const rect = (top: number, height = 30) => ({
 class Observer {
   static instances: Observer[] = [];
   observe = vi.fn();
+  unobserve = vi.fn();
   disconnect = vi.fn();
   constructor(readonly callback: (entries?: unknown[]) => void) {
     Observer.instances.push(this);
   }
+}
+
+class MutationObserverStub {
+  static instances: MutationObserverStub[] = [];
+  observe = vi.fn();
+  disconnect = vi.fn();
+  takeRecords = vi.fn(() => []);
+  constructor(private readonly callback: MutationCallback) {
+    MutationObserverStub.instances.push(this);
+  }
+  trigger() {
+    this.callback([], this as unknown as MutationObserver);
+  }
+}
+
+function prepareWaitObservers() {
+  MutationObserverStub.instances = [];
+  Observer.instances = [];
+  vi.stubGlobal('MutationObserver', MutationObserverStub);
+}
+
+function setLayoutBox(element: HTMLElement, present = true) {
+  element.getClientRects = () =>
+    (present ? [element.getBoundingClientRect()] : []) as unknown as DOMRectList;
 }
 
 function deferredCommit() {
@@ -225,27 +251,34 @@ it('adapts omitted, plain, nested signal, resource and query sources without tru
 @Component({
   imports: [MagicScrollDirective, ScrollAnchorDirective],
   template: `<div class="container" [style.overflow-y]="overflow()">
-    <div magicScroll [scrollSource]="source()" [scrollOptions]="options()">
-      <section id="item-1">
-        @if (showLocal()) {
-          <textarea id="note" scrollAnchor scrollAnchorVisibility="local"></textarea>
-        }
-      </section>
-      <section id="item-2"></section>
-      <section id="other" scrollAnchor></section>
-      <section [scrollAnchor]="explicitId()"></section>
-      <section id="excluded"></section>
-      <section id=""></section>
+      <div magicScroll [scrollSource]="source()" [scrollOptions]="options()">
+        <section id="item-1">
+          @if (showLocal()) {
+            <textarea id="note" scrollAnchor scrollAnchorVisibility="local"></textarea>
+          }
+        </section>
+        <section id="item-2"></section>
+        <section id="other" scrollAnchor></section>
+        <section [scrollAnchor]="explicitId()"></section>
+        <section id="excluded"></section>
+        <section id=""></section>
+      </div>
     </div>
-  </div>`,
+    @if (showSecondRegion()) {
+      <div magicScroll [scrollOptions]="options()">
+        <section id="item-2"></section>
+      </div>
+    }`,
 })
 class Host {
   readonly source = signal<ScrollSource>(undefined);
   readonly options = signal<MagicScrollOptions>({ anchorPrefixes: ['item-'] });
   readonly overflow = signal('auto');
   readonly showLocal = signal(false);
+  readonly showSecondRegion = signal(false);
   readonly explicitId = signal('explicit');
   readonly scroll = viewChild.required(MagicScrollDirective);
+  readonly scrolls = viewChildren(MagicScrollDirective);
 }
 
 @Component({
@@ -278,7 +311,7 @@ it('keeps public visibility by default and reflects bound IDs and visibility cha
   expect(updatedElement.hasAttribute('data-scroll-anchor-visibility')).toBe(false);
 });
 
-function setup(fragment: string | null = 'item-1', initialId?: number) {
+function setup(fragment: string | null = 'item-1', initialId?: number, initialOverflow = 'auto') {
   const routeFragment = new BehaviorSubject(fragment);
   const scroll = {
     scroll: vi.fn(() => true),
@@ -332,8 +365,9 @@ function setup(fragment: string | null = 'item-1', initialId?: number) {
     ],
   });
   const fixture = TestBed.createComponent(Host);
-  fixture.detectChanges();
   const host = fixture.componentInstance;
+  host.overflow.set(initialOverflow);
+  fixture.detectChanges();
   const container = fixture.nativeElement.querySelector('.container') as HTMLElement;
   const region = fixture.nativeElement.querySelector('[magicScroll]') as HTMLElement;
   container.getBoundingClientRect = () => rect(100, 500);
@@ -345,6 +379,31 @@ function setup(fragment: string | null = 'item-1', initialId?: number) {
     TestBed.tick();
   };
   return { fixture, host, container, region, render, scroll, routeFragment, router };
+}
+
+function createDirectWaitForAnchor(
+  host: HTMLElement,
+  target: HTMLElement,
+  signal: AbortSignal,
+  documentRef: Document = document,
+) {
+  return createWaitForAnchorTask({
+    document: documentRef,
+    host,
+    injector: TestBed.inject(Injector),
+    signal,
+    isCurrent: () => true,
+    findTarget: () => target,
+  });
+}
+
+async function expectImmediateWaitCancellation(
+  waiting: Promise<{ readonly status: 'ready' | 'cancelled' | 'superseded' }>,
+  controller: AbortController,
+) {
+  const result = await Promise.race([waiting, Promise.resolve({ status: 'pending' as const })]);
+  if (result.status === 'pending') controller.abort();
+  expect(result).toEqual({ status: 'cancelled' });
 }
 
 it('exposes generation-scoped restoration state and records a user-cancelled destination', () => {
@@ -397,6 +456,586 @@ it('starts idle when the initial route has no fragment', () => {
     state: 'idle',
     revision: 0,
   });
+});
+
+it('waits for a measurable local anchor without scrolling or publishing navigation state', async () => {
+  const { host, region, scroll, router } = setup(null);
+  prepareWaitObservers();
+  const target = region.querySelector<HTMLElement>('#item-1')!;
+  target.getBoundingClientRect = () => rect(5000) as DOMRect;
+  setLayoutBox(target);
+  const before = {
+    activeAnchor: host.scroll().activeAnchor(),
+    liveAnchor: host.scroll().liveAnchor(),
+    restoration: host.scroll().restorationStatus(),
+    scrollCalls: scroll.scroll.mock.calls.length,
+  };
+
+  await expect(
+    host.scroll().waitForAnchor('#item-1', { signal: new AbortController().signal }),
+  ).resolves.toEqual({ status: 'ready' });
+
+  expect(host.scroll().activeAnchor()).toBe(before.activeAnchor);
+  expect(host.scroll().liveAnchor()).toBe(before.liveAnchor);
+  expect(host.scroll().restorationStatus()).toEqual(before.restoration);
+  expect(scroll.scroll).toHaveBeenCalledTimes(before.scrollCalls);
+  expect(router.navigateByUrl).not.toHaveBeenCalled();
+  expect(
+    MutationObserverStub.instances.every((observer) => observer.disconnect.mock.calls.length > 0),
+  ).toBe(true);
+});
+
+it('observes a missing anchor until it is rendered and measurable', async () => {
+  vi.useFakeTimers();
+  const { host, region } = setup(null);
+  prepareWaitObservers();
+  const target = region.querySelector<HTMLElement>('#item-2')!;
+  target.remove();
+  const result = host.scroll().waitForAnchor('item-2', {
+    signal: new AbortController().signal,
+  });
+  expect(MutationObserverStub.instances.length).toBeGreaterThan(0);
+  vi.advanceTimersByTime(2000);
+
+  const replacement = document.createElement('section');
+  replacement.id = 'item-2';
+  region.append(replacement);
+  setLayoutBox(replacement);
+  for (const observer of MutationObserverStub.instances) observer.trigger();
+
+  await expect(result).resolves.toEqual({ status: 'ready' });
+  expect(
+    MutationObserverStub.instances.every((observer) => observer.disconnect.mock.calls.length > 0),
+  ).toBe(true);
+});
+
+it('rechecks measurement when a ResizeObserver reports a newly available layout box', async () => {
+  const { host, region } = setup(null);
+  prepareWaitObservers();
+  const target = region.querySelector<HTMLElement>('#item-2')!;
+  target.getClientRects = () => [] as unknown as DOMRectList;
+  const waiting = host.scroll().waitForAnchor('item-2', {
+    signal: new AbortController().signal,
+  });
+  const observer = Observer.instances.at(-1)!;
+  setLayoutBox(target);
+  observer.callback();
+
+  await expect(waiting).resolves.toEqual({ status: 'ready' });
+  expect(observer.disconnect).toHaveBeenCalledOnce();
+});
+
+it('retargets ResizeObserver after the candidate node is replaced', async () => {
+  const { host, region } = setup(null);
+  prepareWaitObservers();
+  const oldTarget = region.querySelector<HTMLElement>('#item-2')!;
+  oldTarget.getClientRects = () => [] as unknown as DOMRectList;
+  const waiting = host.scroll().waitForAnchor('item-2', {
+    signal: new AbortController().signal,
+  });
+  const resizeObserver = Observer.instances.at(-1)!;
+  const replacement = document.createElement('section');
+  replacement.id = 'item-2';
+  oldTarget.replaceWith(replacement);
+  setLayoutBox(replacement);
+  for (const observer of MutationObserverStub.instances) observer.trigger();
+
+  await expect(waiting).resolves.toEqual({ status: 'ready' });
+  expect(resizeObserver.unobserve).toHaveBeenCalledWith(oldTarget);
+  expect(resizeObserver.disconnect).toHaveBeenCalledOnce();
+});
+
+it('rejects non-finite target coordinates until a finite layout box is reported', async () => {
+  const { host, region } = setup(null);
+  prepareWaitObservers();
+  const target = region.querySelector<HTMLElement>('#item-2')!;
+  target.getBoundingClientRect = () => ({ ...rect(200), x: Number.NaN });
+  setLayoutBox(target);
+  const waiting = host.scroll().waitForAnchor('item-2', {
+    signal: new AbortController().signal,
+  });
+  let settled = false;
+  void waiting.then(() => (settled = true));
+  await Promise.resolve();
+  expect(settled).toBe(false);
+
+  target.getBoundingClientRect = () => rect(200) as DOMRect;
+  Observer.instances.at(-1)!.callback();
+  await expect(waiting).resolves.toEqual({ status: 'ready' });
+});
+
+it('does not resolve disconnected or nested-region candidates', async () => {
+  const { region } = setup(null);
+  prepareWaitObservers();
+  const disconnectedTarget = region.querySelector<HTMLElement>('#item-2')!;
+  disconnectedTarget.remove();
+  setLayoutBox(disconnectedTarget);
+  const disconnected = createDirectWaitForAnchor(
+    region,
+    disconnectedTarget,
+    new AbortController().signal,
+  );
+  disconnected.start();
+  disconnected.cancel('cancelled');
+  await expect(disconnected.promise).resolves.toEqual({ status: 'cancelled' });
+
+  const nestedRegion = document.createElement('div');
+  nestedRegion.setAttribute('magicScroll', '');
+  const nestedTarget = document.createElement('section');
+  nestedRegion.append(nestedTarget);
+  region.append(nestedRegion);
+  setLayoutBox(nestedTarget);
+  const nested = createDirectWaitForAnchor(region, nestedTarget, new AbortController().signal);
+  nested.start();
+  nested.cancel('cancelled');
+  await expect(nested.promise).resolves.toEqual({ status: 'cancelled' });
+});
+
+it('makes task startup and completion idempotent and cleans up observer resources', async () => {
+  const { region } = setup(null);
+  prepareWaitObservers();
+  const target = region.querySelector<HTMLElement>('#item-2')!;
+  target.getClientRects = () => [] as unknown as DOMRectList;
+  const task = createDirectWaitForAnchor(region, target, new AbortController().signal);
+  task.start();
+  const mutationObserverCount = MutationObserverStub.instances.length;
+  const resizeObserverCount = Observer.instances.length;
+  task.start();
+  expect(MutationObserverStub.instances).toHaveLength(mutationObserverCount);
+  expect(Observer.instances).toHaveLength(resizeObserverCount);
+
+  task.cancel('cancelled');
+  task.start();
+  task.cancel('superseded');
+  await expect(task.promise).resolves.toEqual({ status: 'cancelled' });
+  expect(
+    MutationObserverStub.instances.every((observer) => observer.disconnect.mock.calls.length > 0),
+  ).toBe(true);
+  expect(Observer.instances.every((observer) => observer.disconnect.mock.calls.length > 0)).toBe(
+    true,
+  );
+});
+
+it('returns cancelled for a pre-aborted task and when no browser window exists', async () => {
+  const { region } = setup(null);
+  prepareWaitObservers();
+  const target = region.querySelector<HTMLElement>('#item-2')!;
+  const abortedController = new AbortController();
+  abortedController.abort();
+  const preAborted = createDirectWaitForAnchor(region, target, abortedController.signal);
+  preAborted.start();
+  await expect(preAborted.promise).resolves.toEqual({ status: 'cancelled' });
+
+  const originalView = document.defaultView;
+  Object.defineProperty(document, 'defaultView', { value: null, configurable: true });
+  const noWindow = createDirectWaitForAnchor(region, target, new AbortController().signal);
+  noWindow.start();
+  Object.defineProperty(document, 'defaultView', { value: originalView, configurable: true });
+  await expect(noWindow.promise).resolves.toEqual({ status: 'cancelled' });
+});
+
+it('uses render checks when MutationObserver and ResizeObserver are unavailable', async () => {
+  const { region, render } = setup(null);
+  vi.stubGlobal('MutationObserver', undefined);
+  vi.stubGlobal('ResizeObserver', undefined);
+  const target = region.querySelector<HTMLElement>('#item-2')!;
+  target.getClientRects = () => [] as unknown as DOMRectList;
+  const task = createDirectWaitForAnchor(region, target, new AbortController().signal);
+  task.start();
+
+  setLayoutBox(target);
+  render();
+  await expect(task.promise).resolves.toEqual({ status: 'ready' });
+});
+
+it('cancels if the signal becomes aborted during observer registration', async () => {
+  const { region } = setup(null);
+  prepareWaitObservers();
+  const target = region.querySelector<HTMLElement>('#item-2')!;
+  target.getClientRects = () => [] as unknown as DOMRectList;
+  const signalAbortedAtRead = (abortAt: number): AbortSignal => {
+    let reads = 0;
+    return {
+      get aborted() {
+        reads += 1;
+        return reads >= abortAt;
+      },
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    } as unknown as AbortSignal;
+  };
+
+  for (const abortAt of [1, 2, 3]) {
+    const task = createDirectWaitForAnchor(region, target, signalAbortedAtRead(abortAt));
+    task.start();
+    await expect(task.promise).resolves.toEqual({ status: 'cancelled' });
+  }
+  expect(
+    MutationObserverStub.instances.every((observer) => observer.disconnect.mock.calls.length > 0),
+  ).toBe(true);
+  expect(Observer.instances.every((observer) => observer.disconnect.mock.calls.length > 0)).toBe(
+    true,
+  );
+});
+
+it('supersedes a same-ID request and ignores its stale observer callbacks', async () => {
+  const { host, region } = setup(null);
+  prepareWaitObservers();
+  const target = region.querySelector<HTMLElement>('#item-2')!;
+  target.getClientRects = () => [] as unknown as DOMRectList;
+  const first = host.scroll().waitForAnchor('item-2', {
+    signal: new AbortController().signal,
+  });
+  const oldMutationObservers = [...MutationObserverStub.instances];
+  const oldResizeObserver = Observer.instances.at(-1)!;
+  const second = host.scroll().waitForAnchor('#item-2', {
+    signal: new AbortController().signal,
+  });
+
+  await expect(first).resolves.toEqual({ status: 'superseded' });
+  expect(oldMutationObservers.every((observer) => observer.disconnect.mock.calls.length > 0)).toBe(
+    true,
+  );
+  oldResizeObserver.callback();
+  for (const observer of oldMutationObservers) observer.trigger();
+  let secondSettled = false;
+  void second.then(() => (secondSettled = true));
+  await Promise.resolve();
+  expect(secondSettled).toBe(false);
+
+  setLayoutBox(target);
+  for (const observer of MutationObserverStub.instances.slice(oldMutationObservers.length)) {
+    observer.trigger();
+  }
+  await expect(second).resolves.toEqual({ status: 'ready' });
+});
+
+it('cancels through AbortSignal and does not replace a request for an already-aborted signal', async () => {
+  const { host, region } = setup(null);
+  prepareWaitObservers();
+  const target = region.querySelector<HTMLElement>('#item-2')!;
+  target.getClientRects = () => [] as unknown as DOMRectList;
+  const runningController = new AbortController();
+  const running = host.scroll().waitForAnchor('item-2', { signal: runningController.signal });
+  const abortedController = new AbortController();
+  abortedController.abort();
+
+  await expect(
+    host.scroll().waitForAnchor('item-2', { signal: abortedController.signal }),
+  ).resolves.toEqual({ status: 'cancelled' });
+  setLayoutBox(target);
+  for (const observer of MutationObserverStub.instances) observer.trigger();
+  await expect(running).resolves.toEqual({ status: 'ready' });
+
+  const pendingController = new AbortController();
+  target.getClientRects = () => [] as unknown as DOMRectList;
+  const pending = host.scroll().waitForAnchor('item-2', { signal: pendingController.signal });
+  pendingController.abort();
+  await expect(pending).resolves.toEqual({ status: 'cancelled' });
+});
+
+it('cancels only opted-in waits on scroll input and tears down waits on destruction', async () => {
+  const { host, container, region, render, fixture } = setup(null, undefined, 'visible');
+  prepareWaitObservers();
+  host.showLocal.set(true);
+  render();
+  const target = region.querySelector<HTMLElement>('#item-2')!;
+  target.getClientRects = () => [] as unknown as DOMRectList;
+  const controller = new AbortController();
+  const defaultWait = host.scroll().waitForAnchor('item-2', { signal: controller.signal });
+  container.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 20 }));
+  let defaultSettled = false;
+  void defaultWait.then(() => (defaultSettled = true));
+  await Promise.resolve();
+  expect(defaultSettled).toBe(false);
+  controller.abort();
+  await expect(defaultWait).resolves.toEqual({ status: 'cancelled' });
+
+  const interactionController = new AbortController();
+  const interactionWait = host.scroll().waitForAnchor('item-2', {
+    signal: interactionController.signal,
+    cancelOnUserInteraction: true,
+  });
+  region.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 20 }));
+  await expectImmediateWaitCancellation(interactionWait, interactionController);
+
+  const keyboardController = new AbortController();
+  const keyboardWait = host.scroll().waitForAnchor('item-2', {
+    signal: keyboardController.signal,
+    cancelOnUserInteraction: true,
+  });
+  container.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }));
+  await expectImmediateWaitCancellation(keyboardWait, keyboardController);
+
+  const regionController = new AbortController();
+  const regionWait = host.scroll().waitForAnchor('item-2', {
+    signal: regionController.signal,
+    cancelOnUserInteraction: true,
+  });
+  region.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 20 }));
+  await expectImmediateWaitCancellation(regionWait, regionController);
+
+  const bodyController = new AbortController();
+  const bodyWait = host.scroll().waitForAnchor('item-2', {
+    signal: bodyController.signal,
+    cancelOnUserInteraction: true,
+  });
+  document.body.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 20 }));
+  await expectImmediateWaitCancellation(bodyWait, bodyController);
+
+  const documentElementController = new AbortController();
+  const documentElementWait = host.scroll().waitForAnchor('item-2', {
+    signal: documentElementController.signal,
+    cancelOnUserInteraction: true,
+  });
+  document.documentElement.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 20 }));
+  await expectImmediateWaitCancellation(documentElementWait, documentElementController);
+
+  const destroyController = new AbortController();
+  const destroyWait = host.scroll().waitForAnchor('item-2', {
+    signal: destroyController.signal,
+  });
+  fixture.destroy();
+  await expectImmediateWaitCancellation(destroyWait, destroyController);
+  expect(
+    MutationObserverStub.instances.every((observer) => observer.disconnect.mock.calls.length > 0),
+  ).toBe(true);
+});
+
+it('accepts a dimensionless local marker but keeps anchors in nested regions out of scope', async () => {
+  const { host, region, render } = setup(null);
+  prepareWaitObservers();
+  host.showLocal.set(true);
+  render();
+  const localTarget = region.querySelector<HTMLElement>('#note')!;
+  localTarget.getBoundingClientRect = () => ({
+    top: 200,
+    bottom: 200,
+    height: 0,
+    left: 0,
+    right: 0,
+    width: 0,
+    x: 0,
+    y: 200,
+    toJSON: () => ({}),
+  });
+  setLayoutBox(localTarget);
+  await expect(
+    host.scroll().waitForAnchor('note', { signal: new AbortController().signal }),
+  ).resolves.toEqual({ status: 'ready' });
+
+  region.querySelector('#item-2')!.remove();
+  const nestedRegion = document.createElement('div');
+  nestedRegion.setAttribute('magicScroll', '');
+  const nestedTarget = document.createElement('section');
+  nestedTarget.id = 'item-2';
+  nestedRegion.append(nestedTarget);
+  region.append(nestedRegion);
+  const controller = new AbortController();
+  const nestedWait = host.scroll().waitForAnchor('item-2', { signal: controller.signal });
+  setLayoutBox(nestedTarget);
+  for (const observer of MutationObserverStub.instances) observer.trigger();
+  let nestedSettled = false;
+  void nestedWait.then(() => (nestedSettled = true));
+  await Promise.resolve();
+  expect(nestedSettled).toBe(false);
+  controller.abort();
+  await expect(nestedWait).resolves.toEqual({ status: 'cancelled' });
+});
+
+it('waits through a hidden ancestor and resolves a zero-sized finite layout box when revealed', async () => {
+  const { host, container, region } = setup(null);
+  prepareWaitObservers();
+  container.style.visibility = 'hidden';
+  const target = region.querySelector<HTMLElement>('#item-2')!;
+  target.getBoundingClientRect = () => ({
+    top: 200,
+    bottom: 200,
+    height: 0,
+    left: 0,
+    right: 0,
+    width: 0,
+    x: 0,
+    y: 200,
+    toJSON: () => ({}),
+  });
+  setLayoutBox(target);
+  const waiting = host.scroll().waitForAnchor('item-2', {
+    signal: new AbortController().signal,
+  });
+  let settled = false;
+  void waiting.then(() => (settled = true));
+  await Promise.resolve();
+  expect(settled).toBe(false);
+
+  container.style.visibility = 'visible';
+  for (const observer of MutationObserverStub.instances) observer.trigger();
+  await expect(waiting).resolves.toEqual({ status: 'ready' });
+});
+
+it('accepts a visible anchor beneath an ancestor with hidden visibility', async () => {
+  const { host, container, region } = setup(null);
+  prepareWaitObservers();
+  container.style.visibility = 'hidden';
+  const target = region.querySelector<HTMLElement>('#item-2')!;
+  target.style.visibility = 'visible';
+  setLayoutBox(target);
+
+  await expect(
+    host.scroll().waitForAnchor('item-2', { signal: new AbortController().signal }),
+  ).resolves.toEqual({ status: 'ready' });
+});
+
+it('keeps a visible anchor pending when an ancestor removes its layout', async () => {
+  const { host, container, region } = setup(null);
+  prepareWaitObservers();
+  container.style.display = 'none';
+  const target = region.querySelector<HTMLElement>('#item-2')!;
+  target.style.visibility = 'visible';
+  setLayoutBox(target);
+  const controller = new AbortController();
+  const waiting = host.scroll().waitForAnchor('item-2', { signal: controller.signal });
+  let settled = false;
+  void waiting.then(() => (settled = true));
+  await Promise.resolve();
+  expect(settled).toBe(false);
+
+  controller.abort();
+  await expect(waiting).resolves.toEqual({ status: 'cancelled' });
+});
+
+it('returns cancelled during SSR without displacing a pending browser wait', async () => {
+  const { host, region } = setup(null);
+  prepareWaitObservers();
+  const target = region.querySelector<HTMLElement>('#item-2')!;
+  target.getClientRects = () => [] as unknown as DOMRectList;
+  const browserWait = host.scroll().waitForAnchor('item-2', {
+    signal: new AbortController().signal,
+  });
+  const originalView = document.defaultView;
+  Object.defineProperty(document, 'defaultView', { value: null, configurable: true });
+  const ssrWait = host.scroll().waitForAnchor('item-2', {
+    signal: new AbortController().signal,
+  });
+  Object.defineProperty(document, 'defaultView', { value: originalView, configurable: true });
+
+  await expect(ssrWait).resolves.toEqual({ status: 'cancelled' });
+  setLayoutBox(target);
+  for (const observer of MutationObserverStub.instances) observer.trigger();
+  await expect(browserWait).resolves.toEqual({ status: 'ready' });
+});
+
+it('keeps waits in separate directive regions independent', async () => {
+  const { host, region, render, fixture } = setup(null);
+  prepareWaitObservers();
+  host.showSecondRegion.set(true);
+  render();
+  const otherHost = host.scrolls()[1];
+  const otherRegion = fixture.nativeElement.querySelectorAll('[magicScroll]')[1] as HTMLElement;
+  const target = region.querySelector<HTMLElement>('#item-2')!;
+  const otherTarget = otherRegion.querySelector('#item-2') as HTMLElement;
+  target.getClientRects = () => [] as unknown as DOMRectList;
+  setLayoutBox(otherTarget);
+
+  const firstRegionWait = host.scroll().waitForAnchor('item-2', {
+    signal: new AbortController().signal,
+  });
+  const independent = otherHost.waitForAnchor('item-2', {
+    signal: new AbortController().signal,
+  });
+  await expect(independent).resolves.toEqual({ status: 'ready' });
+  let firstRegionSettled = false;
+  void firstRegionWait.then(() => (firstRegionSettled = true));
+  await Promise.resolve();
+  expect(firstRegionSettled).toBe(false);
+
+  setLayoutBox(target);
+  for (const observer of MutationObserverStub.instances) observer.trigger();
+  await expect(firstRegionWait).resolves.toEqual({ status: 'ready' });
+});
+
+it('cancels a wait when an external route navigation takes over its region', async () => {
+  const { host, region, router, render } = setup(null);
+  prepareWaitObservers();
+  region.querySelector<HTMLElement>('#item-2')!.getClientRects = () => [] as unknown as DOMRectList;
+  const waiting = host.scroll().waitForAnchor('item-2', {
+    signal: new AbortController().signal,
+  });
+
+  const url = '/test?query=1#item-1';
+  router.setNavigation({}, 'imperative', 2);
+  router.events.next(new NavigationEnd(2, url, url));
+  render();
+
+  await expect(waiting).resolves.toEqual({ status: 'cancelled' });
+});
+
+it('does not cancel on editable or foreign-region gestures but cancels on an opted-in touch gesture', async () => {
+  const { host, container, region, render } = setup(null);
+  prepareWaitObservers();
+  host.showLocal.set(true);
+  render();
+  const editable = region.querySelector<HTMLElement>('#note')!;
+  const foreignRegion = document.createElement('div');
+  foreignRegion.setAttribute('magicScroll', '');
+  region.append(foreignRegion);
+  const waiting = host.scroll().waitForAnchor('item-2', {
+    signal: new AbortController().signal,
+    cancelOnUserInteraction: true,
+  });
+
+  editable.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+  foreignRegion.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+  let settled = false;
+  void waiting.then(() => (settled = true));
+  await Promise.resolve();
+  expect(settled).toBe(false);
+
+  container.dispatchEvent(new Event('touchmove', { bubbles: true }));
+  await expect(waiting).resolves.toEqual({ status: 'cancelled' });
+});
+
+it('does not cancel an opted-in wait for keyboard input from a foreign region', async () => {
+  const { host, region, render } = setup(null);
+  prepareWaitObservers();
+  host.showLocal.set(true);
+  render();
+  region.querySelector<HTMLElement>('#item-2')!.getClientRects = () => [] as unknown as DOMRectList;
+  const editable = region.querySelector<HTMLElement>('#note')!;
+  const foreignRegion = document.createElement('div');
+  foreignRegion.setAttribute('magicScroll', '');
+  region.append(foreignRegion);
+  const controller = new AbortController();
+  const waiting = host.scroll().waitForAnchor('item-2', {
+    signal: controller.signal,
+    cancelOnUserInteraction: true,
+  });
+
+  foreignRegion.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }));
+  editable.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }));
+  let settled = false;
+  void waiting.then(() => (settled = true));
+  await Promise.resolve();
+  expect(settled).toBe(false);
+
+  region.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowDown' }));
+  await expect(waiting).resolves.toEqual({ status: 'cancelled' });
+});
+
+it('cancels on an opted-in gesture in sibling content owned by the same scroll container', async () => {
+  const { host, container, region } = setup(null);
+  prepareWaitObservers();
+  region.querySelector<HTMLElement>('#item-2')!.getClientRects = () => [] as unknown as DOMRectList;
+  const sibling = document.createElement('div');
+  container.append(sibling);
+  const controller = new AbortController();
+  const waiting = host.scroll().waitForAnchor('item-2', {
+    signal: controller.signal,
+    cancelOnUserInteraction: true,
+  });
+
+  sibling.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 20 }));
+  await expectImmediateWaitCancellation(waiting, controller);
 });
 
 it('returns to idle when a completed navigation removes the route fragment', () => {

@@ -64,8 +64,9 @@ test('Material drawer supports restoration, scroll synchronization, reload and p
   await expect(page.locator('#antrag-card-12')).toBeAttached();
   await aligned(page, '#antrag-card-6', 'mat-drawer-content');
   await page.getByRole('button', { name: 'Reload data' }).click();
-  await expect(page.locator('p[role="status"]')).toBeVisible();
-  await expect(page.locator('p[role="status"]')).toBeHidden();
+  const loadingStatus = page.getByRole('status').filter({ hasText: 'Loading applications…' });
+  await expect(loadingStatus).toBeVisible();
+  await expect(loadingStatus).toBeHidden();
   await aligned(page, '#antrag-card-6', 'mat-drawer-content');
   await page.getByRole('button', { name: 'Application 10', exact: true }).click();
   await expect(page).toHaveURL(/count=12#antrag-card-10$/);

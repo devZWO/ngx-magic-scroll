@@ -115,6 +115,22 @@ Reactive getters must read signals. TanStack query results can satisfy this cont
 
 Each new or superseding route destination receives a new revision. Consumers coordinating asynchronous fallback work should retain both the destination and revision and ignore a completion when either no longer matches. Wheel and touch events in the active scroll context cancel a pending restore. Recognized scroll-navigation keys also cancel it unless the event targets an editable control. An explicit successful `scrollTo()` publishes a new restored destination.
 
+## Wait for a rendered anchor
+
+`MagicScrollDirective.waitForAnchor(id, { signal })` waits for a connected, visible, measurable
+anchor in the directive's own region. It does not scroll, focus, load data, update URL/history, or
+change `restorationStatus()`. A required `AbortSignal` cancels a wait; an optional
+`cancelOnUserInteraction: true` also cancels it for qualifying scroll input. The newest wait wins
+per region, including repeated calls for the same ID, and other regions remain independent. Missing
+anchors remain pending without a timeout.
+
+`ready` is a measurement moment, not a reservation: the element may disappear before the next action.
+Check your request identity and signal after awaiting, then call `scrollTo()` if navigation is still
+wanted; it resolves the current target again. SSR, destruction, explicit abort and an external route
+destination return `cancelled`; a newer wait returns `superseded`. Releases whose declarations do not
+expose this method cannot use it. See the [typed wait recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/wait-for-anchor/)
+and [Drawer demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/drawer).
+
 ## Reveal already rendered content
 
 Available since `1.5.0`.
@@ -150,7 +166,8 @@ should change.
 
 The package exports `MagicScrollDirective`, `ScrollAnchorDirective` and `provideMagicScroll`,
 plus the consumer-facing types `MagicScrollOptions`, `MagicScrollToOptions`,
-`MagicScrollRestorationStatus`, `ScrollSource`, `ScrollResource` and `ScrollDataSource`. Low-level
+`MagicScrollRestorationStatus`, `MagicScrollWaitForAnchorOptions`,
+`MagicScrollWaitForAnchorResult`, `ScrollSource`, `ScrollResource` and `ScrollDataSource`. Low-level
 services, automatic directives, configuration internals and reactive helpers are implementation
 details and cannot be imported from the package.
 

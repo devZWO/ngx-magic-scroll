@@ -34,6 +34,14 @@ assert.ok(
   llmsContent.includes(`@devzwo/ngx-magic-scroll (v${version})`),
   `llms.txt does not contain package version v${version}`,
 );
+assert.ok(
+  llmsContent.includes('/ngx-magic-scroll/recipes/wait-for-anchor.md'),
+  'llms.txt does not link to the wait-for-anchor recipe',
+);
+assert.ok(
+  llmsContent.includes('/ngx-magic-scroll/api/classes/magicscrolldirective.md#waitforanchor'),
+  'llms.txt does not link directly to the waitForAnchor API method',
+);
 
 // Check CHANGELOG.md version
 const changelogPath = resolve(root, 'CHANGELOG.md');
@@ -60,6 +68,7 @@ const expectedPackageFiles = [
   'docs/recipes/return-to-list.md',
   'docs/recipes/rx-resource.md',
   'docs/recipes/scroll-to-anchor.md',
+  'docs/recipes/wait-for-anchor.md',
   'docs/recipes/sticky-master-detail.md',
   'docs/recipes/tanstack-query.md',
   'docs/migrations/v0.0.1-rc.1-to-0.0.1-rc.2.md',
@@ -78,6 +87,16 @@ for (const relPath of expectedPackageFiles) {
   const filePath = resolve(distPkgDir, relPath);
   assert.ok(existsSync(filePath), `Expected package file missing: ${relPath}`);
 }
+const waitRecipe = readFileSync(resolve(distPkgDir, 'docs/recipes/wait-for-anchor.md'), 'utf8');
+assert.match(waitRecipe, /recipe-check: wait-for-anchor\.ts/);
+assert.match(waitRecipe, /MagicScrollWaitForAnchorOptions/);
+assert.match(waitRecipe, /superseded/);
+const declarations = readFileSync(
+  resolve(distPkgDir, 'types/devzwo-ngx-magic-scroll.d.ts'),
+  'utf8',
+);
+assert.match(declarations, /MagicScrollWaitForAnchorOptions/);
+assert.match(declarations, /MagicScrollWaitForAnchorResult/);
 
 // Disallowed maintainer/internal docs in package
 const disallowedPackageFiles = ['maintainers.md', 'docs/maintainers.md', '404.md', 'docs/404.md'];
@@ -134,6 +153,90 @@ for (const [route, links] of [
   assert.ok(checked > 0, `No local Agent Guide links found in ${route}`);
   console.log(`  ✓ Agent Guide links in ${route} verified (${checked} links).`);
 }
+
+const waitRecipeRoute = 'recipes/wait-for-anchor/';
+const waitRecipeHtml = readFileSync(resolve(docsDistDir, waitRecipeRoute, 'index.html'), 'utf8');
+const waitRecipeBody = waitRecipeHtml.split('class="sl-markdown-content">')[1]?.split('<footer')[0];
+assert.ok(waitRecipeBody, 'Wait-for-anchor recipe HTML content is missing');
+const waitRecipeLinks = [...waitRecipeBody.matchAll(/<a href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g)];
+for (const { label, route, fragment } of [
+  {
+    label: 'readiness and restoration concept',
+    route: 'concepts/data-readiness-and-restoration/',
+  },
+  {
+    label: 'waitForAnchor() API contract',
+    route: 'api/classes/magicscrolldirective/',
+    fragment: 'waitforanchor',
+  },
+  { label: 'navigation recipe', route: 'recipes/scroll-to-anchor/' },
+]) {
+  const link = waitRecipeLinks.find(([, , text]) =>
+    text
+      .replace(/<[^>]+>/g, '')
+      .trim()
+      .includes(label),
+  );
+  assert.ok(link, `Wait-for-anchor recipe is missing its ${label} link`);
+  const [, href] = link;
+  const target = new URL(href, new URL(waitRecipeRoute, docsBase));
+  const expectedTarget = new URL(route, docsBase);
+  assert.equal(target.pathname, expectedTarget.pathname, `Incorrect ${label} link: ${href}`);
+  if (fragment)
+    assert.equal(target.hash, `#${fragment}`, `Missing ${label} method anchor: ${href}`);
+
+  const targetPath = target.pathname.slice(docsBase.pathname.length);
+  const targetFile = resolve(
+    docsDistDir,
+    targetPath.endsWith('/') ? `${targetPath}index.html` : targetPath,
+  );
+  assert.ok(existsSync(targetFile), `Missing ${label} page: ${targetFile}`);
+  if (fragment) {
+    const targetHtml = readFileSync(targetFile, 'utf8');
+    assert.ok(targetHtml.includes(`id="${fragment}"`), `Missing ${label} anchor #${fragment}`);
+  }
+}
+console.log('  ✓ Wait-for-anchor recipe links and API method anchor verified.');
+
+const waitRecipeMarkdownRoute = 'recipes/wait-for-anchor.md';
+const waitRecipeMarkdown = readFileSync(resolve(docsDistDir, waitRecipeMarkdownRoute), 'utf8');
+const waitRecipeMarkdownLinks = [...waitRecipeMarkdown.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)];
+for (const { label, route, fragment } of [
+  {
+    label: 'readiness and restoration concept',
+    route: 'concepts/data-readiness-and-restoration.md',
+  },
+  {
+    label: 'waitForAnchor() API contract',
+    route: 'api/classes/magicscrolldirective/',
+    fragment: 'waitforanchor',
+  },
+  { label: 'navigation recipe', route: 'recipes/scroll-to-anchor.md' },
+]) {
+  const link = waitRecipeMarkdownLinks.find(([text]) => text.replace(/`/g, '').includes(label));
+  assert.ok(link, `Generated wait-for-anchor Markdown is missing its ${label} link`);
+  const [, , href] = link;
+  const target = new URL(href, new URL(waitRecipeMarkdownRoute, docsBase));
+  const expectedTarget = new URL(route, docsBase);
+  assert.equal(
+    target.pathname,
+    expectedTarget.pathname,
+    `Incorrect Markdown ${label} link: ${href}`,
+  );
+
+  const targetPath = target.pathname.slice(docsBase.pathname.length);
+  const targetFile = resolve(
+    docsDistDir,
+    targetPath.endsWith('/') ? `${targetPath}index.html` : targetPath,
+  );
+  assert.ok(existsSync(targetFile), `Missing Markdown ${label} target: ${targetFile}`);
+  if (fragment) {
+    assert.equal(target.hash, `#${fragment}`, `Missing Markdown ${label} method anchor: ${href}`);
+    const targetHtml = readFileSync(targetFile, 'utf8');
+    assert.ok(targetHtml.includes(`id="${fragment}"`), `Missing Markdown API anchor #${fragment}`);
+  }
+}
+console.log('  ✓ Generated wait-for-anchor Markdown links and method anchor verified.');
 
 // 4. Verify local relative markdown links in dist/ngx-magic-scroll
 function scanFiles(dir, filter) {

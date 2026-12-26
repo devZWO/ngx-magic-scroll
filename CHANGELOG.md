@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Add `MagicScrollDirective.waitForAnchor()` with a required `AbortSignal`, per-region latest-wins behavior, opt-in user-interaction cancellation, and `ready` / `cancelled` / `superseded` results. Waiting does not navigate, scroll, focus, load data, or alter restoration state.
+- Add a typed [wait-for-anchor recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/wait-for-anchor/) and a delayed-render Material Drawer demo flow.
+
 ## Release v1.6.0 (2026-12-23)
 
 ### Features
