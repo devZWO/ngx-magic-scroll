@@ -1,4 +1,12 @@
-import { Component, computed, ElementRef, inject, signal, viewChild } from '@angular/core';
+import {
+  Component,
+  computed,
+  DestroyRef,
+  ElementRef,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatDrawerContent, MatSidenavModule } from '@angular/material/sidenav';
@@ -361,6 +369,7 @@ export class DetailExample {
   readonly prefix = this.listPath === '/drawer' ? 'antrag-card-' : 'eintrag-';
 }
 
+/** Demonstrates drawer navigation, restoration, and waiting for a separately rendered anchor. */
 @Component({
   imports: [
     MatSidenavModule,
@@ -371,11 +380,54 @@ export class DetailExample {
     ParamHelpButton,
   ],
   providers: [provideMagicScroll({ anchorPrefixes: ['antrag-card-'] })],
-  styles: ['mat-drawer-content { overflow-anchor: none; }'],
+  styles: [
+    'mat-drawer-content { overflow-anchor: none; }',
+    '.wait-for-anchor-slot { min-block-size: max(15rem, 100vh); }',
+  ],
   template: `<h1>Application overview · Material Drawer</h1>
     <p>
       Inspired by AntraegeUebersichtContainer: asynchronous cards, pagination and detail navigation.
     </p>
+    <p>
+      The applications are loaded by <code>rxResource</code>; the reserved delayed anchor below is
+      rendered only after you independently release it.
+    </p>
+    <button
+      id="delayed-anchor-toggle"
+      type="button"
+      [attr.aria-pressed]="delayedAnchorVisible()"
+      (click)="toggleDelayedAnchor()"
+    >
+      {{ delayedAnchorVisible() ? 'Hide delayed anchor' : 'Render delayed anchor' }}
+    </button>
+    <div class="wait-for-anchor-controls">
+      <label>
+        <input
+          type="checkbox"
+          [checked]="cancelOnUserInteraction()"
+          (change)="cancelOnUserInteraction.set(!cancelOnUserInteraction())"
+        />
+        Cancel waiting when I scroll
+      </label>
+      <button id="wait-for-anchor-action" type="button" (click)="waitForDelayedAnchor()">
+        Wait for delayed anchor
+      </button>
+      <button type="button" [disabled]="!waitingForAnchor()" (click)="cancelWaitForAnchor()">
+        Cancel wait
+      </button>
+      <button type="button" [disabled]="!anchorReady()" (click)="scrollToReadyAnchor()">
+        Scroll to ready anchor
+      </button>
+      <button type="button" (click)="resetWaitForAnchorDemo()">Reset wait demo</button>
+    </div>
+    <p class="wait-for-anchor-status" role="status" aria-live="polite" aria-atomic="true">
+      {{ waitStatus() }}
+    </p>
+    <ol aria-label="Wait for anchor activity">
+      @for (event of waitEvents(); track $index) {
+        <li>{{ event }}</li>
+      }
+    </ol>
     <app-scroll-options
       [(behavior)]="behavior"
       [(offset)]="offset"
@@ -459,6 +511,14 @@ export class DetailExample {
               >
             </section>
           }
+          <div class="wait-for-anchor-slot">
+            @if (delayedAnchorVisible()) {
+              <section id="antrag-card-delayed">
+                <h2>Delayed anchor target</h2>
+                <p>This reserved target is rendered independently of application loading.</p>
+              </section>
+            }
+          </div>
         </div></mat-drawer-content
       >
     </mat-drawer-container>`,
@@ -469,10 +529,116 @@ export class DrawerExample {
   readonly bottomOffset = signal(0);
   readonly activationThreshold = signal(0);
   readonly showOverlay = signal(false);
+  /** Whether the delayed target is rendered; this is independent of the loaded drawer data. */
+  readonly delayedAnchorVisible = signal(false);
+  /** Whether a wait request is currently pending. */
+  readonly waitingForAnchor = signal(false);
+  /** Whether the most recent wait completed with a ready target. */
+  readonly anchorReady = signal(false);
+  /** Whether qualifying user scroll input should cancel the current wait. */
+  readonly cancelOnUserInteraction = signal(false);
+  /** Latest visible status message for the wait-and-scroll demonstration. */
+  readonly waitStatus = signal(
+    'Waiting has not started. The delayed target is independent of data loading.',
+  );
+  /** Recent wait lifecycle messages displayed in the drawer demo. */
+  readonly waitEvents = signal<string[]>([]);
   readonly restoreChanges = signal(true);
   readonly focusTransfer = signal(false);
   readonly prepend = signal(0);
   readonly addThree = (count: number) => count + 3;
+  private waitGeneration = 0;
+  private waitController?: AbortController;
+  private readonly destroyRef = inject(DestroyRef);
+
+  /** Creates the demo and aborts its pending wait when the component is destroyed. */
+  constructor() {
+    this.destroyRef.onDestroy(() => {
+      this.waitGeneration += 1;
+      this.waitController?.abort();
+    });
+  }
+
+  /** Toggles rendering of the delayed target without changing the loaded application data. */
+  toggleDelayedAnchor() {
+    this.delayedAnchorVisible.update((visible) => !visible);
+  }
+
+  /** Starts a new wait for the delayed target and records its result if the request is still current. */
+  waitForDelayedAnchor() {
+    const generation = ++this.waitGeneration;
+    this.waitController?.abort();
+    const controller = new AbortController();
+    this.waitController = controller;
+    this.anchorReady.set(false);
+    this.waitingForAnchor.set(true);
+    this.recordWaitEvent(
+      'Waiting for the delayed anchor; no scrolling or navigation has occurred.',
+    );
+
+    void this.scroll()
+      .waitForAnchor('antrag-card-delayed', {
+        signal: controller.signal,
+        cancelOnUserInteraction: this.cancelOnUserInteraction(),
+      })
+      .then((result) => {
+        if (generation !== this.waitGeneration || this.waitController !== controller) return;
+        this.waitController = undefined;
+        this.waitingForAnchor.set(false);
+        if (result.status === 'ready') {
+          this.anchorReady.set(true);
+          this.recordWaitEvent('Anchor is ready. Nothing has scrolled yet.');
+        } else if (result.status === 'superseded') {
+          this.anchorReady.set(false);
+          this.recordWaitEvent('This wait was replaced by a newer request.');
+        } else {
+          this.anchorReady.set(false);
+          this.recordWaitEvent('Waiting was cancelled. You can start another wait.');
+        }
+      });
+  }
+
+  /** Aborts the current wait without scrolling or changing the route. */
+  cancelWaitForAnchor() {
+    if (!this.waitController) return;
+    this.waitGeneration += 1;
+    this.waitController.abort();
+    this.waitController = undefined;
+    this.waitingForAnchor.set(false);
+    this.anchorReady.set(false);
+    this.recordWaitEvent('Wait cancelled. No scroll or URL change was made.');
+  }
+
+  /** Explicitly scrolls to the delayed target after the current wait has reported readiness. */
+  scrollToReadyAnchor() {
+    if (!this.anchorReady()) return;
+    const didScroll = this.scroll().scrollTo('antrag-card-delayed');
+    this.anchorReady.set(didScroll);
+    this.recordWaitEvent(
+      didScroll
+        ? 'Explicit scroll initiated.'
+        : 'The target is no longer available; start a new wait before scrolling.',
+    );
+  }
+
+  /** Aborts the current request and resets the delayed-anchor controls and event log. */
+  resetWaitForAnchorDemo() {
+    this.waitGeneration += 1;
+    this.waitController?.abort();
+    this.waitController = undefined;
+    this.waitingForAnchor.set(false);
+    this.anchorReady.set(false);
+    this.delayedAnchorVisible.set(false);
+    this.cancelOnUserInteraction.set(false);
+    this.waitEvents.set([]);
+    this.recordWaitEvent(
+      'Wait demo reset. Loaded application data and scroll position are unchanged.',
+    );
+  }
+  private recordWaitEvent(message: string) {
+    this.waitStatus.set(message);
+    this.waitEvents.update((events) => [...events.slice(-4), message]);
+  }
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   readonly count = signal(

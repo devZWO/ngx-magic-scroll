@@ -82,6 +82,12 @@ Later ready source changes can still trigger position preservation using the cur
 
 An explicit `scrollTo()` call also requires an existing target. It does not wait for `scrollSource` to become ready.
 
+## Wait for a later-rendered anchor
+
+Data readiness gates initial restoration; it does not guarantee that a target in a conditional view has been rendered or measured. `MagicScrollDirective.waitForAnchor()` answers that separate DOM-readiness question without changing the initial restoration or automatic destination retry.
+
+See the [`waitForAnchor()` API contract](../../api/classes/magicscrolldirective/#waitforanchor) for its results and cancellation rules, the [wait-for-anchor recipe](../../recipes/wait-for-anchor/) for a typed application flow, and the [Drawer demo](/ngx-magic-scroll/demo/#/drawer) for separate keyboard actions to wait and scroll. Releases whose declarations do not expose the method cannot use it; no minimum version is assigned until the release mapping is known.
+
 ## Restore application state before declaring readiness
 
 Consider `/projects?count=16#project-12`:

@@ -8,6 +8,7 @@ import {
   effect,
   ElementRef,
   inject,
+  Injector,
   input,
   signal,
   untracked,
@@ -31,6 +32,7 @@ import {
 } from './magic-scroll-options';
 import { getAnchorElements, getNearestPublicAnchor, isLocalAnchor } from './anchor-rules';
 import { NO_SCROLL_SOURCE, readScrollSource, ScrollSource } from './scroll-source';
+import { createWaitForAnchorTask } from './wait-for-anchor';
 
 /**
  * Per-action scroll options for programmatic navigation via {@link MagicScrollDirective.scrollTo}.
@@ -40,6 +42,32 @@ export type MagicScrollToOptions = Pick<
   ScrollOptions,
   'behavior' | 'topOffset' | 'ignoreWhenInView' | 'focus'
 >;
+
+/** Options controlling a side-effect-free wait for an anchor to become measurable. */
+export type MagicScrollWaitForAnchorOptions = {
+  /** Required cancellation signal; aborting it resolves the wait as `cancelled`. */
+  readonly signal: AbortSignal;
+  /**
+   * Cancels the wait on qualifying scroll input in this region's context.
+   * Defaults to `false`; input in editable controls or foreign scroll regions does not qualify.
+   */
+  readonly cancelOnUserInteraction?: boolean;
+};
+
+/** Outcome of waiting for an anchor in one scroll region. */
+export type MagicScrollWaitForAnchorResult =
+  /** The target had a visible, measurable layout box when checked; it is not reserved. */
+  | { readonly status: 'ready' }
+  /** The request was aborted or cancelled by its region lifecycle or an opted-in interaction. */
+  | { readonly status: 'cancelled' }
+  /** A newer wait started in the same scroll region before this request completed. */
+  | { readonly status: 'superseded' };
+
+interface ActiveAnchorWait {
+  readonly identity: symbol;
+  readonly cancelOnUserInteraction: boolean;
+  cancel(status: 'cancelled' | 'superseded'): void;
+}
 
 /** Read-only lifecycle state for the directive's current fragment restoration. */
 export type MagicScrollRestorationStatus =
@@ -200,6 +228,7 @@ export class MagicScrollDirective {
   private readonly service = inject(ScrollService);
   private readonly nearest = inject(NearestAnchorProvider);
   private readonly router = inject(Router);
+  private readonly injector = inject(Injector);
 
   /** Bidirectional route fragment synchronization signal (debounced URL writer and listener). */
   private readonly fragment = linkedRouteFragment((value) => this.canPublishPublicFragment(value));
@@ -320,6 +349,7 @@ export class MagicScrollDirective {
   private retryObserver?: MutationObserver;
   /** Timeout timer bounding the lifetime of destination retries to prevent memory leaks from non-existent anchors. */
   private retryTimeoutTimer?: ReturnType<typeof setTimeout>;
+  private activeAnchorWait?: ActiveAnchorWait;
   /** Handle for the active coalesced requestAnimationFrame layout correction. */
   private layoutCorrectionFrameId?: number;
   private passiveReorderLayoutSettlement?: 'awaiting-observer' | (() => void);
@@ -425,6 +455,7 @@ export class MagicScrollDirective {
       this.document.defaultView?.addEventListener('resize', this.onResize);
     });
     destroyRef.onDestroy(() => {
+      this.cancelActiveAnchorWait('cancelled');
       this.pendingReset.set(null);
       this.detachListeners();
       this.document.defaultView?.removeEventListener('resize', this.onResize);
@@ -729,6 +760,7 @@ export class MagicScrollDirective {
   }
 
   private prepareRouteDestination(target: string | null, browserFragmentNavigation = false): void {
+    if (target) this.cancelActiveAnchorWait('cancelled');
     this.passiveReorder.set(false);
     this.cancelPassiveReorderLayoutSettlement();
     this.discardPendingPublication();
@@ -748,6 +780,13 @@ export class MagicScrollDirective {
     this.beginRestoration(target);
     this.liveAnchorState.set(target);
     this.cancelDestinationRetry();
+  }
+
+  private cancelActiveAnchorWait(status: 'cancelled' | 'superseded'): void {
+    const request = this.activeAnchorWait;
+    if (!request) return;
+    this.activeAnchorWait = undefined;
+    request.cancel(status);
   }
 
   private beginRestoration(destination: string | null): void {
@@ -898,6 +937,67 @@ export class MagicScrollDirective {
       }
     }
     return result.moved;
+  }
+
+  /**
+   * Waits for an anchor owned by this region to become connected and measurable without navigating.
+   *
+   * @param anchor - Target anchor ID (with or without a leading `#`); local targets follow the same
+   *   eligibility rules as {@link scrollTo}.
+   * @param options - Required abort signal and optional cancellation on qualifying user scroll input.
+   * @returns `ready` when the target has a visible, measurable layout box, `cancelled` when this wait
+   *   is cancelled, or `superseded` when a newer wait starts in this region.
+   *
+   * @remarks
+   * The target may be outside the viewport. Missing or currently unmeasurable targets remain pending
+   * without a timeout until the signal or region lifecycle cancels the request. A signal already
+   * aborted when called resolves as `cancelled` and does not replace an active wait. Starting any
+   * later wait in this region supersedes the earlier one, even when both use the same ID; other regions
+   * are independent.
+   *
+   * `ready` records a measurement moment, not a reservation of the DOM node. Callers should verify
+   * their request identity and signal after awaiting, then use {@link scrollTo} to resolve the current
+   * target; that call can return `false` if the node is no longer available. `cancelled` also covers
+   * server-side rendering, directive destruction, a new external route destination for this region,
+   * and qualifying user scroll input when `cancelOnUserInteraction` is enabled.
+   *
+   * Waiting does not scroll, focus, load data, update the URL or history, or change restoration state.
+   *
+   * @category Navigation
+   */
+  waitForAnchor(
+    anchor: string,
+    options: MagicScrollWaitForAnchorOptions,
+  ): Promise<MagicScrollWaitForAnchorResult> {
+    if (options.signal.aborted || !this.document.defaultView) {
+      return Promise.resolve({ status: 'cancelled' });
+    }
+
+    // Only a valid, non-aborted browser request replaces the active wait in this directive's region.
+    this.cancelActiveAnchorWait('superseded');
+    const identity = Symbol();
+    const id = anchor.replace(/^#/, '');
+    const task = createWaitForAnchorTask({
+      document: this.document,
+      host: this.host,
+      injector: this.injector,
+      signal: options.signal,
+      // The helper may finish only while this request still owns the region's latest-wins slot.
+      isCurrent: () => this.activeAnchorWait?.identity === identity,
+      findTarget: () => this.anchors().find((element) => element.id === id),
+    });
+    const request: ActiveAnchorWait = {
+      identity,
+      cancelOnUserInteraction: options.cancelOnUserInteraction ?? false,
+      cancel: task.cancel,
+    };
+    this.activeAnchorWait = request;
+    request.cancel = task.cancel;
+    void task.promise.then(() => {
+      if (this.activeAnchorWait === request) this.activeAnchorWait = undefined;
+    });
+    task.start();
+    return task.promise;
   }
 
   /**
@@ -1727,7 +1827,14 @@ export class MagicScrollDirective {
    * Intercepts manual user gestures (`wheel`, `touchstart`, `touchmove`) to flag user interaction
    * and cancel delayed restorations prior to data readiness.
    */
-  private readonly onUserIntent = () => {
+  private readonly onUserIntent = (event?: Event) => {
+    if (
+      this.activeAnchorWait?.cancelOnUserInteraction &&
+      event &&
+      this.isWaitUserInteraction(event)
+    ) {
+      this.cancelActiveAnchorWait('cancelled');
+    }
     this.settleRevealScroll();
     this.restorationScroll = undefined;
     this.pendingReset.set(null);
@@ -1741,6 +1848,20 @@ export class MagicScrollDirective {
     this.cancelSmoothNavigation();
     this.pendingLayoutPreservation = false;
   };
+
+  private isWaitUserInteraction(event: Event): boolean {
+    if (event.type === 'keydown') return true;
+    const target = event.target;
+    if (!(target instanceof Element) || isEditableTarget(target)) return false;
+    const owningRegion = target.closest('[magicScroll]');
+    if (owningRegion === this.host) return true;
+
+    const scrollable = this.scrollable();
+    if (scrollable) {
+      return target === scrollable || (scrollable.contains(target) && owningRegion === null);
+    }
+    return owningRegion === null;
+  }
 
   /**
    * Intercepts navigation keyboard events (`ArrowUp`, `ArrowDown`, `PageUp`, `PageDown`, `Home`, `End`, `Space`).
@@ -1759,7 +1880,7 @@ export class MagicScrollDirective {
       targetEl === this.document.documentElement ||
       (scrollable ? scrollable === targetEl || scrollable.contains(targetEl) : true);
     if (isInsideContext) {
-      this.onUserIntent();
+      this.onUserIntent(event);
     }
   };
 

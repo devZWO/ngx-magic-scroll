@@ -3,6 +3,7 @@ import starlight from '@astrojs/starlight';
 import starlightTypeDoc from 'starlight-typedoc';
 import mermaid from 'astro-mermaid';
 
+/** Configures the documentation site, TypeDoc API navigation, and recipe sidebar. */
 export default defineConfig({
   site: 'https://devzwo.github.io',
   base: '/ngx-magic-scroll',
@@ -44,6 +45,7 @@ export default defineConfig({
               label: 'Navigation',
               items: [
                 { slug: 'recipes/scroll-to-anchor' },
+                { slug: 'recipes/wait-for-anchor' },
                 { slug: 'recipes/local-anchors' },
                 { slug: 'recipes/return-to-list' },
               ],
@@ -88,6 +90,7 @@ export default defineConfig({
               items: [
                 { slug: 'api/interfaces/magicscrolloptions' },
                 { slug: 'api/type-aliases/magicscrolltooptions' },
+                { slug: 'api/type-aliases/magicscrollwaitforanchoroptions' },
               ],
             },
             {

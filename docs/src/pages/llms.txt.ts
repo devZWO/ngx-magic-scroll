@@ -1,6 +1,11 @@
 import type { APIRoute } from 'astro';
 import packageJson from '../../../projects/ngx-magic-scroll/package.json';
 
+/**
+ * Generates the plain-text documentation index and current public API links for language-model clients.
+ *
+ * @returns A `text/plain` response containing the package guide, recipes, and API reference entries.
+ */
 export const GET: APIRoute = () => {
   const content = `# @devzwo/ngx-magic-scroll (v${packageJson.version})
 
@@ -24,6 +29,13 @@ export const GET: APIRoute = () => {
 - Use \`scroll.reveal(target)\` for an application-selected, already rendered target that must not replace the current fragment or history entry. It scrolls instantly inside the owning region and does not wait for data, move focus, or change restoration status.
 - For an asynchronous missing-target fallback, recheck the pending destination and revision after render. For a return-to-control flow, validate the history-entry identity and matching restored destination/revision, then focus the control separately.
 - [Reveal recipe section](/ngx-magic-scroll/recipes/scroll-to-anchor.md#reveal-an-application-selected-fallback): Type-checked fallback and return examples.
+
+## Wait for a Rendered Anchor
+
+- Use MagicScrollDirective.waitForAnchor() when data is ready but a conditional target is not yet rendered or measurable. It reports readiness without scrolling, focusing, loading data, changing URL/history, or changing restoration state.
+- Each wait requires an AbortSignal; results are ready, cancelled, or superseded. The newest request wins per region, while missing targets remain pending without a timeout; abort when the application no longer needs to wait.
+- Use this only when the installed package declarations expose the method. Older releases do not include it; no minimum version is assigned until the release mapping is known.
+- [Wait for a rendered anchor recipe](/ngx-magic-scroll/recipes/wait-for-anchor.md): Typed lifecycle, cleanup, and a superseded request example.
 
 ## Sorting and Responsive Grids (v1.3.0+)
 
@@ -54,15 +66,19 @@ export const GET: APIRoute = () => {
 - [Sticky Master-Detail](/ngx-magic-scroll/recipes/sticky-master-detail.md): Dynamic header measurement and split scrolling.
 - [Material Drawer](/ngx-magic-scroll/recipes/material-drawer.md): Integration with Angular Material drawer containers.
 - [Paginated Lists](/ngx-magic-scroll/recipes/paginated-lists.md): Managing scroll restoration with appended pages.
+- [Wait for a rendered anchor](/ngx-magic-scroll/recipes/wait-for-anchor.md): Wait without navigation, then scroll only when the application chooses.
 
 ## API Reference
 
 - [MagicScrollDirective](/ngx-magic-scroll/api/classes/magicscrolldirective.md): Main scroll directive facade, including \`scrollTo()\`, \`reveal()\`, and \`liveAnchor()\`.
+- [MagicScrollDirective waitForAnchor](/ngx-magic-scroll/api/classes/magicscrolldirective.md#waitforanchor): Waits for an anchor without scrolling or navigating.
 - [ScrollAnchorDirective](/ngx-magic-scroll/api/classes/scrollanchordirective.md): Explicit anchor directive.
 - [ScrollAnchorVisibility](/ngx-magic-scroll/api/type-aliases/scrollanchorvisibility.md): Visibility type for public and local explicit anchors.
 - [provideMagicScroll](/ngx-magic-scroll/api/functions/providemagicscroll.md): Root and region configuration provider.
 - [MagicScrollOptions](/ngx-magic-scroll/api/interfaces/magicscrolloptions.md): Configuration options contract.
 - [MagicScrollToOptions](/ngx-magic-scroll/api/type-aliases/magicscrolltooptions.md): Programmatic scroll options contract.
+- [MagicScrollWaitForAnchorOptions](/ngx-magic-scroll/api/type-aliases/magicscrollwaitforanchoroptions.md): Abort signal and optional user-interaction cancellation.
+- [MagicScrollWaitForAnchorResult](/ngx-magic-scroll/api/type-aliases/magicscrollwaitforanchorresult.md): Readiness, cancellation, and supersession outcomes.
 - [ScrollSource](/ngx-magic-scroll/api/type-aliases/scrollsource.md): Bound data sources.
 - [ScrollResource](/ngx-magic-scroll/api/interfaces/scrollresource.md): Resource contract.
 - [ScrollDataSource](/ngx-magic-scroll/api/interfaces/scrolldatasource.md): State data source contract.

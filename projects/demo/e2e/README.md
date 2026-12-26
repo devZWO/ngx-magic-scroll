@@ -20,6 +20,7 @@ The suite runs in Chromium, Firefox and WebKit. Playwright starts the demo at `h
 - Navigation: data unavailable before rendering, initial restoration, Back/Forward, explicit return links, reload, UI options and history, no repeated initial restoration after a later reload, leaving during loading, missing/unknown fragments, empty lists and errors followed by a successful retry.
 - Resize: a controlled shift in a preceding section with browser scroll anchoring disabled; the anchor is demonstrably displaced before resize and aligned afterward. The header demo also verifies expanding/collapsing the header and a narrower layout.
 - Material Drawer: initialization, detail navigation, pagination, reload, closing/opening, scroll spy with mouse wheel input, and insertion above the active anchor. Disabling restoration provides a negative control for insertion.
+- Delayed Drawer anchor: keyboard wait and target release preserve scroll position, focus, URL and history until explicit scrolling; cancel, retry, reset and opted-in wheel cancellation are separate, with AXE checks in the exercised states.
 - Master–detail: independent master and document scrolling in both directions, a dynamically measured header offset, restoration, and active navigation after actual mouse wheel scrolling.
 
 All tests fail on uncaught browser errors and `console.error`. Container alignment and offsets permit less than two pixels of deviation; measured header alignment permits less than three pixels. These small tolerances account for container borders and browser rounding.

@@ -3,6 +3,8 @@ export {
   MagicScrollDirective,
   type MagicScrollRestorationStatus,
   type MagicScrollToOptions,
+  type MagicScrollWaitForAnchorOptions,
+  type MagicScrollWaitForAnchorResult,
 } from './lib/facade/magic-scroll.directive';
 export {
   provideMagicScroll,
