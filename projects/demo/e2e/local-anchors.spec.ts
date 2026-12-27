@@ -89,7 +89,10 @@ test('local reading preserves the field position and publishes only public fragm
 
   const reader = page.locator('.reader');
   const scrollHeightBefore = await reader.evaluate((element) => element.scrollHeight);
+  const unattachedNote = page.getByRole('button', { name: 'Scroll to unattached note' });
   const addText = page.getByRole('button', { name: 'Add text above the current field' });
+  await page.keyboard.press('Tab');
+  await expect(unattachedNote).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(addText).toBeFocused();
   await expect(addText).toHaveCSS('outline-style', 'solid');
@@ -119,16 +122,69 @@ test('local reading preserves the field position and publishes only public fragm
   expect(finalWrites.every((write) => write.method === 'replaceState')).toBe(true);
 });
 
-test('the public article link opens correctly without rendering the editor', async ({ page }) => {
+test('selected fields expose a native share link, missing targets and a reset state', async ({
+  page,
+}) => {
   await page.goto('/#/local-anchors?keep=yes#article');
   await expect(page.getByRole('button', { name: 'Open editor' })).toBeVisible();
   await expect(page.locator('#note-one')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Copy section link' })).toHaveCount(0);
 
-  const popupPromise = page.waitForEvent('popup');
-  await page.getByRole('link', { name: 'Open the shareable article link in a new tab' }).click();
+  await expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.getByRole('button', { name: 'Open editor' }).click();
+  await expect(page.locator('#note-one')).toBeVisible();
+  await expect(page.locator('#orphan-note')).toBeVisible();
+  await expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+
+  const selectedPosition = await page.getByLabel('Live position target').textContent();
+  const reset = page.getByRole('button', { name: 'Reset demo' });
+  const shareTarget = page.getByLabel('Choose a field for its section link');
+  await reset.focus();
+  await page.keyboard.press('Tab');
+  await expect(shareTarget).toBeFocused();
+  await expect(shareTarget).toHaveCSS('outline-style', 'solid');
+  await shareTarget.selectOption('note-one');
+
+  const shareLink = page.getByRole('link', { name: 'Copy section link' });
+  await expect(shareLink).toBeVisible();
+  await expect(shareLink).toHaveAttribute('href', /keep=yes#article$/);
+  const href = await shareLink.getAttribute('href');
+  expect(href).not.toBeNull();
+  await expect(page.getByLabel('Shareable section link URL')).toHaveText(href!);
+  await expect(page.getByLabel('Live position target')).toHaveText(selectedPosition!);
+  await shareTarget.focus();
+  await page.keyboard.press('Tab');
+  await expect(shareLink).toBeFocused();
+  await expect(shareLink).toHaveCSS('outline-style', 'solid');
+  await expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+
+  await shareTarget.selectOption('orphan-note');
+  await expect(shareLink).toHaveCount(0);
+  await expect(
+    page.getByRole('status').filter({ hasText: 'No shareable section link' }),
+  ).toBeVisible();
+  await expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+
+  await shareTarget.selectOption('note-one');
+  const sourceUrl = page.url();
+  const expectedHref = new URL(href!, sourceUrl).toString();
+  const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+  const popupPromise = page.context().waitForEvent('page');
+  await shareLink.click({ modifiers: [modifier] });
   const popup = await popupPromise;
-  await expect(popup).toHaveURL(/#article$/);
+  await expect(page).toHaveURL(sourceUrl);
+  await expect(popup).toHaveURL(expectedHref);
+  await expect(popup.getByRole('button', { name: 'Open editor' })).toBeVisible();
   await expect(popup.locator('#note-one')).toHaveCount(0);
   await aligned(popup, '#article', '.reader');
   expect((await new AxeBuilder({ page: popup }).analyze()).violations).toEqual([]);
+
+  await reset.click();
+  await expect(page.getByRole('button', { name: 'Open editor' })).toBeVisible();
+  await expect(page.locator('#note-one')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Copy section link' })).toHaveCount(0);
+  await expect(
+    page.getByText('The demo is reset. Open the editor to choose a local field.'),
+  ).toBeVisible();
+  await expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });

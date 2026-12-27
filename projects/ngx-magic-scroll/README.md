@@ -93,6 +93,18 @@ You can also configure strict explicit selection or multiple prefixes:
 
 The second form sets the ID as well. Targets are restricted to their own `magicScroll` region; nested regions own their own anchors. IDs must be unique in the document.
 
+## Local anchors and shareable links
+
+Mark a rendered editor field with `scrollAnchorVisibility="local"` to keep it as the live reading
+target without publishing its ID. `scroll.resolvePublicAnchor(id)` returns the current public ID
+without `#`, or `null` when the target is missing, excluded, disconnected, or has no eligible public
+ancestor in the same region. The lookup reads current DOM and options and never scrolls, focuses,
+writes URL/history, or waits for rendering; create the `RouterLink` in the application only when an
+ID is returned. Check the installed declarations before using this method; if they do not expose
+it, use an application-known public destination or omit the link. See the
+[typed local anchors recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/local-anchors/) and
+[API reference](https://devzwo.github.io/ngx-magic-scroll/api/classes/magicscrolldirective/#resolvepublicanchor).
+
 For responsive row-based grids, ordinary scrolling selects the first eligible card in the relevant row in DOM order. Resizing keeps the same card ID, even when its column changes. The [responsive grid recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/responsive-grid/) shows passive query sorting in a continuous document and `resetToStartAfter()` for a deliberate sort in an independent list. The reset waits for committed, ready content, scrolls only its own container, and leaves focus alone. Both layouts still restore on Back/Forward, including entries with the same fragment.
 
 ## Supported data sources

@@ -381,6 +381,179 @@ function setup(fragment: string | null = 'item-1', initialId?: number, initialOv
   return { fixture, host, container, region, render, scroll, routeFragment, router };
 }
 
+// Exercise the public directive API and keep resolution aligned with fragment publication.
+describe('resolvePublicAnchor', () => {
+  it.each([
+    { id: 'item-1', expected: 'item-1' },
+    { id: '#item-1', expected: 'item-1' },
+    { id: '##item-1', expected: null },
+    { id: '', expected: null },
+    { id: 'missing', expected: null },
+    { id: 'excluded', expected: null },
+    { id: 'note', expected: null },
+  ])('resolves $id to $expected', ({ id, expected }) => {
+    const { host, render } = setup(null);
+    host.source.set([]);
+    render();
+
+    expect(host.scroll().resolvePublicAnchor(id)).toBe(expected);
+  });
+
+  it('resolves the nearest eligible public ancestor in the current DOM using current options', () => {
+    const { host, region, render } = setup(null);
+    host.source.set([]);
+    host.showLocal.set(true);
+    render();
+    const localField = region.querySelector<HTMLElement>('#note')!;
+    const firstSection = region.querySelector<HTMLElement>('#item-1')!;
+    const secondSection = region.querySelector<HTMLElement>('#item-2')!;
+
+    expect(host.scroll().resolvePublicAnchor('note')).toBe('item-1');
+
+    secondSection.append(localField);
+    expect(host.scroll().resolvePublicAnchor('note')).toBe('item-2');
+
+    host.options.set({ anchorSelection: 'explicit' });
+    render();
+    expect(host.scroll().resolvePublicAnchor('note')).toBeNull();
+
+    secondSection.setAttribute('data-scroll-anchor', '');
+    expect(host.scroll().resolvePublicAnchor('note')).toBe('item-2');
+    expect(firstSection.contains(localField)).toBe(false);
+  });
+
+  it('skips local and excluded ancestors and never crosses a nested region boundary', () => {
+    const { host, region, render } = setup(null);
+    host.source.set([]);
+    host.showLocal.set(true);
+    render();
+
+    const localField = region.querySelector<HTMLElement>('#note')!;
+    const section = region.querySelector<HTMLElement>('#item-1')!;
+    section.setAttribute('data-scroll-anchor-visibility', 'local');
+    const excludedAncestor = document.createElement('div');
+    excludedAncestor.id = 'excluded-parent';
+    const publicAncestor = document.createElement('article');
+    publicAncestor.id = 'public-ancestor';
+    publicAncestor.setAttribute('data-scroll-anchor', '');
+    section.replaceWith(publicAncestor);
+    publicAncestor.append(excludedAncestor, section);
+    excludedAncestor.append(localField);
+
+    expect(host.scroll().resolvePublicAnchor('note')).toBe('public-ancestor');
+
+    const nestedRegion = document.createElement('div');
+    nestedRegion.setAttribute('magicScroll', '');
+    const nestedPublic = document.createElement('section');
+    nestedPublic.id = 'nested-public';
+    nestedPublic.setAttribute('data-scroll-anchor', '');
+    const nestedLocal = document.createElement('textarea');
+    nestedLocal.id = 'nested-local';
+    nestedLocal.setAttribute('data-scroll-anchor', '');
+    nestedLocal.setAttribute('data-scroll-anchor-visibility', 'local');
+    nestedPublic.append(nestedLocal);
+    nestedRegion.append(nestedPublic);
+    region.append(nestedRegion);
+
+    expect(host.scroll().resolvePublicAnchor('nested-public')).toBeNull();
+    expect(host.scroll().resolvePublicAnchor('nested-local')).toBeNull();
+  });
+
+  it('returns null for a rendered local target without a public ancestor and does not write the URL', () => {
+    const { host, region, render, router } = setup(null);
+    host.source.set([]);
+    host.showLocal.set(true);
+    render();
+    region.append(region.querySelector<HTMLElement>('#note')!);
+
+    expect(host.scroll().resolvePublicAnchor('note')).toBeNull();
+    expect(router.createUrlTree).not.toHaveBeenCalled();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+  });
+
+  it('rejects removed, foreign, unrendered, and disconnected-region targets', () => {
+    const { host, container, region, render } = setup(null);
+    host.source.set([]);
+    render();
+
+    const removed = region.querySelector<HTMLElement>('#item-1')!;
+    removed.remove();
+    expect(host.scroll().resolvePublicAnchor('item-1')).toBeNull();
+
+    const foreign = document.createElement('section');
+    foreign.id = 'foreign';
+    foreign.setAttribute('data-scroll-anchor', '');
+    container.append(foreign);
+    expect(host.scroll().resolvePublicAnchor('foreign')).toBeNull();
+
+    region.remove();
+    expect(host.scroll().resolvePublicAnchor('item-2')).toBeNull();
+  });
+
+  it('matches scrollTo fragment publication and does not change state when queried repeatedly', () => {
+    const { host, container, region, render, router } = setup(null);
+    host.source.set([]);
+    host.showLocal.set(true);
+    render();
+    const scroll = host.scroll();
+    const localField = region.querySelector<HTMLElement>('#note')!;
+    const initialActive = scroll.activeAnchor();
+    const initialLive = scroll.liveAnchor();
+    const initialRestoration = scroll.restorationStatus();
+    const initialFocus = document.activeElement;
+    const initialHash = window.location.hash;
+    container.scrollTop = 42;
+    const historyLength = window.history.length;
+    const createUrlTreeCalls = router.createUrlTree.mock.calls.length;
+    const navigationCalls = router.navigateByUrl.mock.calls.length;
+
+    expect(scroll.resolvePublicAnchor('note')).toBe('item-1');
+    expect(scroll.resolvePublicAnchor('#note')).toBe('item-1');
+    expect(scroll.resolvePublicAnchor('note')).toBe('item-1');
+
+    expect(router.createUrlTree).toHaveBeenCalledTimes(createUrlTreeCalls);
+    expect(router.navigateByUrl).toHaveBeenCalledTimes(navigationCalls);
+    expect(container.scrollTop).toBe(42);
+    expect(document.activeElement).toBe(initialFocus);
+    expect(window.location.hash).toBe(initialHash);
+    expect(window.history.length).toBe(historyLength);
+    expect(scroll.activeAnchor()).toBe(initialActive);
+    expect(scroll.liveAnchor()).toBe(initialLive);
+    expect(scroll.restorationStatus()).toEqual(initialRestoration);
+
+    expect(scroll.scrollTo('note', { behavior: 'instant' })).toBe(true);
+    TestBed.tick();
+
+    expect(router.createUrlTree).toHaveBeenCalledWith(
+      [],
+      expect.objectContaining({ fragment: 'item-1' }),
+    );
+    expect(localField.id).toBe('note');
+    expect(scroll.activeAnchor()).not.toBe(initialActive);
+    expect(scroll.liveAnchor()).not.toBe(initialLive);
+    expect(scroll.restorationStatus()).not.toEqual(initialRestoration);
+  });
+
+  it('leaves ongoing restoration untouched and lets it complete normally', () => {
+    const { host, render, scroll } = setup('item-2');
+    const directive = host.scroll();
+    const pending = directive.restorationStatus();
+
+    expect(pending.state).toBe('pending');
+    expect(directive.resolvePublicAnchor('item-1')).toBe('item-1');
+    expect(directive.restorationStatus()).toEqual(pending);
+
+    host.source.set([]);
+    render();
+    expect(directive.restorationStatus()).toEqual({
+      state: 'restored',
+      revision: 0,
+      destination: 'item-2',
+    });
+    expect(scroll.scroll).toHaveBeenCalledOnce();
+  });
+});
+
 function createDirectWaitForAnchor(
   host: HTMLElement,
   target: HTMLElement,

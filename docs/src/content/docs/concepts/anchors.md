@@ -120,6 +120,25 @@ The ancestor search walks `parentElement`, skips local and otherwise ineligible 
 
 `reveal('note')` is different: it can make the local field visible without focus, fragment, or restoration-status changes. See the [local anchors recipe](../../recipes/local-anchors/) for the complete pattern and the [interactive demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/local-anchors).
 
+When an application needs to show a share link before the reader activates it, call `scroll.resolvePublicAnchor('note')` after the conditional field has rendered. It returns the field's own ID when public, the nearest eligible public ancestor's ID for a local field, or `null` when the target is missing, excluded, disconnected, or has no public ancestor in this region. The query removes at most one leading `#`, checks the current DOM and options on every call, and never scrolls, focuses, changes URL/history or signals, schedules corrections, waits for rendering, or caches a result.
+
+The result is only an ID; the application owns URL creation and link rendering. Use the [API reference](../../api/classes/magicscrolldirective/#resolvepublicanchor) and [typed local anchors recipe](../../recipes/local-anchors/) for a `RouterLink` example. If a link is needed before its local target renders, choose a known public destination from application data or omit the link; this method does not wait or invent a fallback.
+
+```mermaid
+flowchart LR
+  subgraph region["Owning magicScroll region"]
+    subgraph article["Public article section"]
+      Public["Public anchor: article"]
+      subgraph editor["Nested local editor"]
+        Local["Local field: note"]
+      end
+    end
+  end
+  Local --> Resolve["resolvePublicAnchor('note')"]
+  Resolve -->|nearest eligible public ancestor| ID["article (without #)"]
+  Resolve -->|none in this region| Null["null"]
+```
+
 ## Each anchor belongs to its closest region
 
 With nested `magicScroll` regions, each anchor belongs to the closest region containing it. The outer region excludes anchors inside the inner region, even if their IDs match its prefix or have explicit markers.

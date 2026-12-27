@@ -1,4 +1,12 @@
-import { Component, computed, inject, signal, viewChild } from '@angular/core';
+import {
+  afterRenderEffect,
+  Component,
+  computed,
+  ElementRef,
+  inject,
+  signal,
+  viewChild,
+} from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import {
@@ -6,6 +14,9 @@ import {
   ScrollAnchorDirective,
   provideMagicScroll,
 } from '@devzwo/ngx-magic-scroll';
+
+type LocalAnchorId = 'note-one' | 'note-two' | 'orphan-note';
+type ShareLinkStatus = 'idle' | 'pending' | 'ready' | 'missing';
 
 @Component({
   selector: 'app-local-anchors-example',
@@ -36,6 +47,9 @@ import {
         <button type="button" [disabled]="!editorOpen()" (click)="scrollToNote('note-two')">
           Scroll to second note
         </button>
+        <button type="button" [disabled]="!editorOpen()" (click)="scrollToNote('orphan-note')">
+          Scroll to unattached note
+        </button>
         <button
           type="button"
           [disabled]="!canInsertAboveCurrentTarget()"
@@ -46,9 +60,44 @@ import {
         <button type="button" (click)="scrollToArticle('next-section')">
           Scroll to the next public section
         </button>
-        <a routerLink="/local-anchors" fragment="article" target="_blank" rel="noopener noreferrer">
-          Open the shareable article link in a new tab
-        </a>
+        <button type="button" (click)="resetDemo()">Reset demo</button>
+        @if (editorOpen()) {
+          <div class="share-preview">
+            <label for="share-target">Choose a field for its section link</label>
+            <select
+              id="share-target"
+              [value]="selectedShareTarget() ?? ''"
+              (change)="selectShareTarget($event)"
+            >
+              <option value="">Select a field</option>
+              <option value="note-one">First note</option>
+              <option value="note-two">Second note</option>
+              <option value="orphan-note">Unattached note (no public section)</option>
+            </select>
+            @if (selectedShareTarget()) {
+              @if (shareLinkStatus() === 'pending') {
+                <p role="status">Checking this field’s public section…</p>
+              } @else if (shareLinkStatus() === 'ready') {
+                <p>Use the link context menu to copy it, or open it normally.</p>
+                <a
+                  #shareableLink
+                  [routerLink]="[]"
+                  [fragment]="shareableAnchor() ?? undefined"
+                  queryParamsHandling="preserve"
+                >
+                  Copy section link
+                </a>
+                @if (shareableHref()) {
+                  <output aria-label="Shareable section link URL">{{ shareableHref() }}</output>
+                }
+              } @else if (shareLinkStatus() === 'missing') {
+                <p role="status">No shareable section link is available for this field.</p>
+              }
+            } @else {
+              <p>Selecting a field does not scroll it; use the separate scroll buttons above.</p>
+            }
+          </div>
+        }
       </section>
 
       <dl class="state" aria-label="Current reading and URL state">
@@ -114,6 +163,19 @@ import {
           }
         </section>
 
+        @if (editorOpen()) {
+          <section class="orphaned-note" aria-labelledby="orphan-note-heading">
+            <h2 id="orphan-note-heading">A local note outside public sections</h2>
+            <label for="orphan-note">Unattached note</label>
+            <textarea
+              id="orphan-note"
+              scrollAnchor
+              scrollAnchorVisibility="local"
+              rows="3"
+            ></textarea>
+          </section>
+        }
+
         <section id="next-section" scrollAnchor aria-labelledby="next-section-heading">
           <h2 id="next-section-heading">Another public section</h2>
           <p>
@@ -149,7 +211,8 @@ import {
     }
 
     .controls,
-    .state {
+    .state,
+    .share-preview {
       align-items: center;
       background: #f3f7fa;
       border: 1px solid #53677a;
@@ -162,7 +225,8 @@ import {
     }
 
     button,
-    a {
+    a,
+    select {
       border-radius: 0.25rem;
       font: inherit;
       min-block-size: 2.75rem;
@@ -191,6 +255,7 @@ import {
 
     button:focus-visible,
     a:focus-visible,
+    select:focus-visible,
     textarea:focus-visible,
     .reader:focus-visible {
       outline: 3px solid #005fcc;
@@ -199,6 +264,12 @@ import {
 
     .state > div {
       min-inline-size: 12rem;
+    }
+
+    .share-preview {
+      align-items: flex-start;
+      flex-direction: column;
+      min-inline-size: min(100%, 24rem);
     }
 
     dt {
@@ -259,6 +330,13 @@ import {
       resize: vertical;
     }
 
+    .orphaned-note {
+      display: grid;
+      gap: 0.5rem;
+      margin-block: 1.5rem;
+      max-inline-size: 42rem;
+    }
+
     .inserted-content {
       background: #fff5d6;
       border-inline-start: 4px solid #8a4b08;
@@ -276,8 +354,13 @@ import {
 export class LocalAnchorsExample {
   private readonly route = inject(ActivatedRoute);
   private readonly scroll = viewChild(MagicScrollDirective);
+  private readonly shareableLink = viewChild<ElementRef<HTMLAnchorElement>>('shareableLink');
 
   readonly editorOpen = signal(false);
+  readonly selectedShareTarget = signal<LocalAnchorId | null>(null);
+  readonly shareableAnchor = signal<string | null>(null);
+  readonly shareableHref = signal<string | null>(null);
+  readonly shareLinkStatus = signal<ShareLinkStatus>('idle');
   readonly insertedBeforeFirst = signal<string[]>([]);
   readonly insertedBeforeSecond = signal<string[]>([]);
   readonly instruction = signal(
@@ -286,14 +369,38 @@ export class LocalAnchorsExample {
   readonly routeFragment = toSignal(this.route.fragment, {
     initialValue: this.route.snapshot.fragment,
   });
+  readonly routeQueryParams = toSignal(this.route.queryParams, {
+    initialValue: this.route.snapshot.queryParams,
+  });
   readonly liveAnchor = computed(() => this.scroll()?.liveAnchor() ?? null);
   readonly canInsertAboveCurrentTarget = computed(
     () => this.liveAnchor() === 'note-one' || this.liveAnchor() === 'note-two',
   );
 
+  constructor() {
+    afterRenderEffect(() => {
+      const target = this.selectedShareTarget();
+      if (!this.editorOpen() || !target) {
+        this.shareableAnchor.set(null);
+        this.shareLinkStatus.set('idle');
+        return;
+      }
+
+      const anchor = this.scroll()?.resolvePublicAnchor(target) ?? null;
+      this.shareableAnchor.set(anchor);
+      this.shareLinkStatus.set(anchor ? 'ready' : 'missing');
+    });
+
+    afterRenderEffect(() => {
+      this.routeQueryParams();
+      this.shareableHref.set(this.shareableLink()?.nativeElement.getAttribute('href') ?? null);
+    });
+  }
+
   toggleEditor(): void {
     const open = !this.editorOpen();
     this.editorOpen.set(open);
+    if (!open) this.clearSharePreview();
     this.instruction.set(
       open
         ? 'The editor is open. Choose a note to make it the live reading position.'
@@ -301,7 +408,17 @@ export class LocalAnchorsExample {
     );
   }
 
-  scrollToNote(id: 'note-one' | 'note-two'): void {
+  selectShareTarget(event: Event): void {
+    const value = (event.target as HTMLSelectElement).value;
+    const target =
+      value === 'note-one' || value === 'note-two' || value === 'orphan-note' ? value : null;
+    this.selectedShareTarget.set(target);
+    this.shareableAnchor.set(null);
+    this.shareableHref.set(null);
+    this.shareLinkStatus.set(target ? 'pending' : 'idle');
+  }
+
+  scrollToNote(id: LocalAnchorId): void {
     const moved = this.scroll()?.scrollTo(id) ?? false;
     this.instruction.set(
       moved
@@ -313,6 +430,21 @@ export class LocalAnchorsExample {
   scrollToArticle(id: 'next-section'): void {
     this.scroll()?.scrollTo(id, { ignoreWhenInView: 'none' });
     this.instruction.set('The next public section is now the reading destination.');
+  }
+
+  resetDemo(): void {
+    this.editorOpen.set(false);
+    this.clearSharePreview();
+    this.insertedBeforeFirst.set([]);
+    this.insertedBeforeSecond.set([]);
+    this.instruction.set('The demo is reset. Open the editor to choose a local field.');
+  }
+
+  private clearSharePreview(): void {
+    this.selectedShareTarget.set(null);
+    this.shareableAnchor.set(null);
+    this.shareableHref.set(null);
+    this.shareLinkStatus.set('idle');
   }
 
   insertTextAboveCurrentTarget(): void {

@@ -22,6 +22,7 @@ export const GET: APIRoute = () => {
 - Mark an explicit target with \`scrollAnchorVisibility="local"\` to keep it eligible for reading-position measurement and layout preservation without exposing its ID in the URL. The default is \`public\`.
 - Local targets publish and restore through the nearest eligible public DOM ancestor in the same scroll region. A recognized incoming local fragment without such an ancestor does not scroll or write a fragment.
 - Use \`liveAnchor()\` for the measured reading target and \`activeAnchor()\` for fragment-related state.
+- \`resolvePublicAnchor(id)\` returns the current public ID or \`null\` without scrolling, focusing, writing URL/history, or waiting. Use it only when installed declarations expose the method; no minimum release is assigned before publication. If unavailable, choose an application-known public destination or omit the link.
 - [Local Anchors recipe](/ngx-magic-scroll/recipes/local-anchors.md): Complete typed example, routing behavior, and interactive demo.
 
 ## Reveal Rendered Content without Navigation (v1.5.0+)
@@ -70,7 +71,8 @@ export const GET: APIRoute = () => {
 
 ## API Reference
 
-- [MagicScrollDirective](/ngx-magic-scroll/api/classes/magicscrolldirective.md): Main scroll directive facade, including \`scrollTo()\`, \`reveal()\`, and \`liveAnchor()\`.
+- [MagicScrollDirective](/ngx-magic-scroll/api/classes/magicscrolldirective.md): Main scroll directive facade, including \`scrollTo()\`, \`reveal()\`, \`liveAnchor()\`, and \`resolvePublicAnchor()\`.
+- [MagicScrollDirective resolvePublicAnchor](/ngx-magic-scroll/api/classes/magicscrolldirective.md#resolvepublicanchor): Read-only lookup for a current public anchor ID.
 - [MagicScrollDirective waitForAnchor](/ngx-magic-scroll/api/classes/magicscrolldirective.md#waitforanchor): Waits for an anchor without scrolling or navigating.
 - [ScrollAnchorDirective](/ngx-magic-scroll/api/classes/scrollanchordirective.md): Explicit anchor directive.
 - [ScrollAnchorVisibility](/ngx-magic-scroll/api/type-aliases/scrollanchorvisibility.md): Visibility type for public and local explicit anchors.

@@ -10,6 +10,7 @@ This guide provides compact, high-density reference instructions for AI agents a
 - **Package**: `@devzwo/ngx-magic-scroll`
 - **Framework Support**: Angular `^22.2.0`, RxJS `^7.8.0`
 - **Versioned APIs**: `MagicScrollDirective.reveal()` is available from `1.5.0`; local anchors, `ScrollAnchorVisibility`, and `MagicScrollDirective.liveAnchor()` are available from `1.6.0`. Verify the installed package version before using them.
+- **Release mapping pending**: `MagicScrollDirective.resolvePublicAnchor(id)` has no minimum version assigned until its release is published. Check the installed declarations; if the method is absent, use an application-known public destination or omit the share link.
 - **Prerequisites**: Angular Router enabled (`provideRouter(...)` in `app.config.ts`) for fragment synchronization and history restoration.
 - **Conventions**: Angular standalone components (do not set `standalone: true` in `@Component`), signal inputs/outputs, and native control flow (`@if`, `@for`).
 
@@ -114,6 +115,7 @@ See the [content-update guide](../../concepts/responsive-reading-position/) for 
 
 - Mark a field with `[scrollAnchor]` and `scrollAnchorVisibility="local"` to keep it as the live position target while sharing only its nearest eligible public ancestor's fragment. The default visibility remains `"public"`.
 - Read `liveAnchor()` for the measured reading target; `activeAnchor()` remains the fragment-related state. `scrollTo()` does not focus a local field unless called with `{ focus: true }`.
+- When declarations expose `resolvePublicAnchor(id)`, call it after the local target renders to get its own public ID or the nearest eligible public ancestor's ID; `null` means no link should be shown. It only reads the current DOM/options and does not scroll, focus, write URL/history, or wait. The application creates the `RouterLink`; use a known public app target or omit a link if resolution must happen before rendering.
 - Use the [local anchors recipe](../../recipes/local-anchors/) for the complete example and incoming-link behavior. `reveal()` remains a separate URL-, focus-, and restoration-status-neutral operation.
 
 ### 8. Wait for a rendered anchor

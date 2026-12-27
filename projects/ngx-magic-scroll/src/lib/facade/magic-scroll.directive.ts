@@ -197,6 +197,8 @@ function isEditableTarget(target: EventTarget | null): boolean {
  * </div>
  * <button (click)="scroll.scrollTo('project-2')">Go to Project 2</button>
  * ```
+ *
+ * @category Directives
  */
 @Directive({
   selector: '[magicScroll]',
@@ -825,9 +827,12 @@ export class MagicScrollDirective {
     });
   }
 
+  // Shared by public ID resolution and fragment publication; keep the lookup region-scoped.
   private getPublicAnchorForId(id: string): HTMLElement | undefined {
     const target = this.anchors().find((anchor) => anchor.id === id);
-    return target ? getNearestPublicAnchor(target, this.host, this.options()) : undefined;
+    return target?.isConnected
+      ? getNearestPublicAnchor(target, this.host, this.options())
+      : undefined;
   }
 
   private canPublishPublicFragment(value: string | null | undefined): boolean {
@@ -998,6 +1003,26 @@ export class MagicScrollDirective {
     });
     task.start();
     return task.promise;
+  }
+
+  /**
+   * Resolves the current public anchor ID for a target without performing navigation.
+   *
+   * @param id - An eligible target ID, optionally with one leading `#`.
+   * @returns The public anchor ID without `#`, or `null` when the target is unavailable or has no
+   *   eligible public ancestor in this region.
+   *
+   * @remarks
+   * This read-only query checks the current DOM and options on every call. It does not scroll,
+   * focus, change URL/history or signals, schedule corrections, wait for rendering, or cache a result.
+   * It shares the region-scoped lookup used for fragment publication and reports only the current
+   * public ID; creating and copying a link remain the consumer's responsibility.
+   *
+   * @category Anchors
+   */
+  resolvePublicAnchor(id: string): string | null {
+    const clean = id.replace(/^#/, '');
+    return this.getPublicAnchorForId(clean)?.id ?? null;
   }
 
   /**
