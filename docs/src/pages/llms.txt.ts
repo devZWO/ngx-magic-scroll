@@ -43,6 +43,12 @@ export const GET: APIRoute = () => {
 - [Responsive Grid recipe](/ngx-magic-scroll/recipes/responsive-grid.md): In a continuous document, use \`restoreOnDataChange: false\` and \`preserveOnLayoutChange: false\` on the sortable region and preserve the fragment on the query update. Keep \`scrollSource\` for deep links and Back/Forward.
 - [Responsive Reading Position](/ngx-magic-scroll/concepts/responsive-reading-position.md): Keep the same card across breakpoints. For an independent list that should return to the top, call \`resetToStartAfter(update)\` from the user action, not on query changes or history replay. Only the list's scroll container resets; focus stays put.
 
+## Explicit Reading Position
+
+- Use \`capturePosition()\` before a layout switch and \`restorePosition(snapshot, { signal })\` in the same logical region. The JSON snapshot contains the public anchor ID and signed CSS-pixel displacement; capture can return null.
+- Restore waits for the exact public anchor and returns completed, clamped, cancelled, or unavailable without moving focus or editing URL/history. It does not persist the snapshot or recover the same text after arbitrary reflow.
+- Use these methods only if the installed declarations expose them. \`scrollTo()\` is not equivalent. See the [layout-switch recipe](/ngx-magic-scroll/recipes/reading-position.md).
+
 ## Migration Guides
 
 - [v1.0 to v1.1](/ngx-magic-scroll/migrations/v1.0-to-v1.1.md): Upgrade guide for v1.1.0 layout preservation and focus navigation.
@@ -74,6 +80,11 @@ export const GET: APIRoute = () => {
 - [MagicScrollDirective](/ngx-magic-scroll/api/classes/magicscrolldirective.md): Main scroll directive facade, including \`scrollTo()\`, \`reveal()\`, \`liveAnchor()\`, and \`resolvePublicAnchor()\`.
 - [MagicScrollDirective resolvePublicAnchor](/ngx-magic-scroll/api/classes/magicscrolldirective.md#resolvepublicanchor): Read-only lookup for a current public anchor ID.
 - [MagicScrollDirective waitForAnchor](/ngx-magic-scroll/api/classes/magicscrolldirective.md#waitforanchor): Waits for an anchor without scrolling or navigating.
+- [MagicScrollDirective capturePosition](/ngx-magic-scroll/api/classes/magicscrolldirective.md#captureposition): Measures a public anchor relative to the reading line.
+- [MagicScrollDirective restorePosition](/ngx-magic-scroll/api/classes/magicscrolldirective.md#restoreposition): Abortable realignment after layout changes, without navigation.
+- [MagicScrollPosition](/ngx-magic-scroll/api/interfaces/magicscrollposition.md): Snapshot contract.
+- [MagicScrollRestorePositionOptions](/ngx-magic-scroll/api/interfaces/magicscrollrestorepositionoptions.md): Required signal and optional behavior.
+- [MagicScrollRestorePositionResult](/ngx-magic-scroll/api/type-aliases/magicscrollrestorepositionresult.md): Explicit restore outcomes.
 - [ScrollAnchorDirective](/ngx-magic-scroll/api/classes/scrollanchordirective.md): Explicit anchor directive.
 - [ScrollAnchorVisibility](/ngx-magic-scroll/api/type-aliases/scrollanchorvisibility.md): Visibility type for public and local explicit anchors.
 - [provideMagicScroll](/ngx-magic-scroll/api/functions/providemagicscroll.md): Root and region configuration provider.

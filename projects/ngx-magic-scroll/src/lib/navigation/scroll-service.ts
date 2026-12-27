@@ -49,6 +49,13 @@ interface RevealScrollResult {
   readonly moved: boolean;
 }
 
+export interface ElementAlignment {
+  readonly scrollable: HTMLElement;
+  readonly displacement: number;
+  readonly top: number;
+  readonly clamped: boolean;
+}
+
 /**
  * Central service for scrolling to DOM elements and anchors.
  *
@@ -90,28 +97,19 @@ export class ScrollService {
       return false;
     }
 
-    const scrollable =
-      options?.scrollable ??
-      (this.document.scrollingElement as HTMLElement | null) ??
-      this.document.documentElement;
-    const behavior = options?.behavior ?? 'instant';
-    const ignoreWhenInView = options?.ignoreWhenInView ?? 'none';
-    const topOffset = options?.topOffset ?? this.TOP_OFFSET;
+    return this.scrollElement(el, options);
+  }
 
+  /** Aligns an already resolved element without looking up its ID again. */
+  scrollElement(el: HTMLElement, options?: ScrollOptions): boolean {
+    const { scrollable, viewportTop, viewportHeight } = this.getScrollport(options?.scrollable);
     const rect = el.getBoundingClientRect();
-    const isDocument =
-      scrollable === this.document.documentElement || scrollable === this.document.body;
-    const viewportTop = isDocument
-      ? 0
-      : scrollable.getBoundingClientRect().top + scrollable.clientTop;
-    const alignmentTop = viewportTop + topOffset;
-    const viewportHeight = isDocument
-      ? this.document.documentElement.clientHeight
-      : scrollable.clientHeight;
+    const alignmentTop = viewportTop + (options?.topOffset ?? this.TOP_OFFSET);
     const viewportBottom = viewportTop + viewportHeight;
     const isTopInView =
       rect.top >= Math.max(alignmentTop, viewportTop) - 1 && rect.top < viewportBottom;
     const isBottomInView = rect.bottom <= viewportBottom && rect.bottom > viewportTop;
+    const ignoreWhenInView = options?.ignoreWhenInView ?? 'none';
 
     if (
       (ignoreWhenInView == 'top' && isTopInView) ||
@@ -121,29 +119,64 @@ export class ScrollService {
       return false;
     }
 
-    const displacement = options?.displacement ?? 0;
-    const currentDisplacement = rect.top - alignmentTop;
-    const delta = currentDisplacement - displacement;
+    const target = this.calculateAlignment(
+      scrollable,
+      viewportHeight,
+      rect.top - alignmentTop,
+      options?.displacement ?? 0,
+    );
+    // One operation keeps offsets accurate during smooth scrolling and only moves the selected container.
+    if (Math.abs(target.top - scrollable.scrollTop) < 0.5) return true;
+    scrollable.scrollTo({ top: target.top, behavior: options?.behavior ?? 'instant' });
+    return true;
+  }
 
+  /** Measures an already resolved element against the current scrollport and reading line. */
+  measureAlignment(
+    element: HTMLElement,
+    container: HTMLElement | undefined,
+    topOffset: number,
+    displacement: number,
+  ): ElementAlignment {
+    const { scrollable, viewportTop, viewportHeight } = this.getScrollport(container);
+    return this.calculateAlignment(
+      scrollable,
+      viewportHeight,
+      element.getBoundingClientRect().top - (viewportTop + topOffset),
+      displacement,
+    );
+  }
+
+  private getScrollport(container: HTMLElement | undefined) {
+    const scrollable =
+      container ??
+      (this.document.scrollingElement as HTMLElement | null) ??
+      this.document.documentElement;
+    const isDocument =
+      scrollable === this.document.documentElement || scrollable === this.document.body;
+    const viewportTop = isDocument
+      ? 0
+      : scrollable.getBoundingClientRect().top + scrollable.clientTop;
+    const viewportHeight = isDocument
+      ? this.document.documentElement.clientHeight
+      : scrollable.clientHeight;
+    return { scrollable, viewportTop, viewportHeight };
+  }
+
+  private calculateAlignment(
+    scrollable: HTMLElement,
+    viewportHeight: number,
+    displacement: number,
+    desiredDisplacement: number,
+  ): ElementAlignment {
     // Viewport-relative boundary clamping ensures scrolling stays within valid container limits.
     const maxScrollTop =
       scrollable.scrollHeight > 0 && viewportHeight > 0
         ? Math.max(0, scrollable.scrollHeight - viewportHeight)
         : Infinity;
-    const targetScrollTop = Math.min(Math.max(scrollable.scrollTop + delta, 0), maxScrollTop);
-
-    // Skip redundant DOM scrollTo dispatch when the remaining offset is below half a pixel.
-    if (Math.abs(targetScrollTop - scrollable.scrollTop) < 0.5) {
-      return true;
-    }
-
-    // One operation keeps offsets accurate during smooth scrolling and only moves the selected container.
-    scrollable.scrollTo({
-      top: targetScrollTop,
-      behavior,
-    });
-
-    return true;
+    const desired = scrollable.scrollTop + (displacement - desiredDisplacement);
+    const top = Math.min(Math.max(desired, 0), maxScrollTop);
+    return { scrollable, displacement, top, clamped: top !== desired };
   }
 
   /**

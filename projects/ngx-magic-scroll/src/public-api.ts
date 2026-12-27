@@ -1,7 +1,10 @@
 /** Public API of @devzwo/ngx-magic-scroll (pre-release). */
 export {
   MagicScrollDirective,
+  type MagicScrollPosition,
   type MagicScrollRestorationStatus,
+  type MagicScrollRestorePositionOptions,
+  type MagicScrollRestorePositionResult,
   type MagicScrollToOptions,
   type MagicScrollWaitForAnchorOptions,
   type MagicScrollWaitForAnchorResult,

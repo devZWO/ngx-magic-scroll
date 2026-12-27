@@ -66,6 +66,35 @@ Run `pnpm recipes:check` when editing recipes. Complete TypeScript examples mark
 
 Format changed files with Prettier and run `pnpm release:check` before opening a pull request. This command runs the complete validation, including builds, browser tests and package checks. See the [contribution guide](https://github.com/devZWO/ngx-magic-scroll/blob/main/CONTRIBUTING.md) for the full requirements.
 
+## Explicit reading-position restoration
+
+The directive owns one restore slot per region, separate from public `waitForAnchor()` calls and Router restoration. Lookup stays within the nearest `magicScroll` host and never substitutes a public ancestor at restore time. Readiness observers live only until the target becomes measurable or the task settles. The task revalidates the exact element and region before each movement; cancellation releases observers and queued frames, including an animation in progress.
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant Region as MagicScrollDirective
+    participant Task as Restore task
+    participant DOM as Readiness and layout
+    App->>Region: Capture current geometry
+    App->>App: Request layout change
+    App->>Region: Restore snapshot with signal
+    Region->>Task: Start as current regional request
+    Task->>DOM: Observe until exact public target is measurable
+    alt Target ready and request current
+        loop Until geometry settles
+            Task->>DOM: Revalidate, measure and correct scrollport
+        end
+        Task-->>Region: Completed or clamped
+        Region-->>App: Result without URL or focus changes
+    else Abort, gesture or supersession
+        Region->>Task: Cancel and release queued work
+        Task-->>App: Cancelled
+    end
+```
+
+Displacement is measured in viewport coordinates: `anchorRect.top - (contentEdge + headerHeight + gap)`. The document edge is `0`; an element scrollport's edge is `scrollportRect.top + clientTop`. Clamp the computed scroll offset, not the snapshot. Browser tests must use independent DOM rectangles and scroll limits rather than `capturePosition()` as an oracle for both measurements. Check delayed own scroll events and later independent movements separately so neither a history write nor a surviving suppression is hidden.
+
 ## Project philosophy
 
 - Keep the public API small and declarative.

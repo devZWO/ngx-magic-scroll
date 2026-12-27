@@ -9,6 +9,11 @@ const card = (page: Page, id: number) => page.locator(`#grid-card-${id}`);
 const scrollTop = (page: Page) => viewport(page).evaluate((el) => el.scrollTop);
 const historyLength = (page: Page) => page.evaluate(() => history.length);
 const documentScrollTop = (page: Page) => page.evaluate(() => window.scrollY);
+const switchLayout = (page: Page) =>
+  page.getByRole('button', { name: 'Switch layout and restore' });
+const restoreStatus = (page: Page) =>
+  page.getByRole('region', { name: 'Explicit reading position' }).getByRole('status');
+const scenario = (page: Page) => page.getByRole('combobox', { name: 'Restore scenario' });
 
 function offset(page: Page, id: number, pixels: number, continuous = false) {
   return expect
@@ -75,6 +80,156 @@ test('preserves a non-leading card and its reading displacement through 3 → 2 
   await offset(page, 8, 55);
   await active(page, 7);
   await expect(page).toHaveURL(/keep=yes#grid-card-7$/);
+});
+
+function readingDisplacement(page: Page, id: string, continuous: boolean) {
+  return page.locator(`#${id}`).evaluate((element, documentMode) => {
+    const section = element.closest('section')!;
+    const header = section.querySelector('h2')!;
+    const contentTop = documentMode ? 0 : section.getBoundingClientRect().top + section.clientTop;
+    const headerHeight =
+      documentMode && getComputedStyle(header).position !== 'sticky'
+        ? 0
+        : header.getBoundingClientRect().height;
+    return element.getBoundingClientRect().top - contentTop - headerHeight;
+  }, continuous);
+}
+
+async function monitorHistory(page: Page) {
+  await page.evaluate(() => {
+    document.documentElement.dataset['historyWrites'] = '0';
+    for (const method of ['pushState', 'replaceState'] as const) {
+      const original = history[method];
+      history[method] = function (...args: Parameters<History[typeof method]>) {
+        const data = document.documentElement.dataset;
+        data['historyWrites'] = String(Number(data['historyWrites']) + 1);
+        return original.apply(history, args);
+      };
+    }
+  });
+}
+
+for (const continuous of [false, true]) {
+  test(`explicit restores settle within one pixel in the ${continuous ? 'document' : 'bordered scrollport'}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 580, height: 760 });
+    await page.goto(`${continuous ? documentRoute : route}?keep=yes#grid-card-8`);
+    await offset(page, 8, 0, continuous);
+    const button = switchLayout(page);
+    const port = continuous ? page.locator('html') : viewport(page);
+    await port.evaluate((el) => el.scrollBy({ top: 34, behavior: 'instant' }));
+    await expect.poll(() => readingDisplacement(page, 'grid-card-8', continuous)).toBeLessThan(-30);
+    await monitorHistory(page);
+    const url = page.url();
+    const entries = await historyLength(page);
+    for (const mode of ['normal', 'shift', 'normal']) {
+      await scenario(page).selectOption(mode);
+      await button.focus();
+      const baseline = new Map(
+        await page.locator('.card-grid article').evaluateAll((articles, documentMode) => {
+          const section = articles[0].closest('section')!;
+          const header = section.querySelector('h2')!;
+          const top = documentMode ? 0 : section.getBoundingClientRect().top + section.clientTop;
+          const height =
+            documentMode && getComputedStyle(header).position !== 'sticky'
+              ? 0
+              : header.getBoundingClientRect().height;
+          return articles.map(
+            (el) => [el.id, el.getBoundingClientRect().top - top - height] as const,
+          );
+        }, continuous),
+      );
+      await page.keyboard.press('Enter');
+      await expect(restoreStatus(page)).toContainText('completed');
+      const snapshot = JSON.parse(
+        (await page.getByTestId('grid-position-snapshot').textContent()) ?? 'null',
+      ) as { anchor: string; displacement: number };
+      expect(Math.abs(snapshot.displacement - baseline.get(snapshot.anchor)!)).toBeLessThanOrEqual(
+        1,
+      );
+      await expect
+        .poll(async () =>
+          Math.abs(
+            (await readingDisplacement(page, snapshot.anchor, continuous)) - snapshot.displacement,
+          ),
+        )
+        .toBeLessThanOrEqual(1);
+      if (mode === 'shift') await expect(page.locator('.layout-shift')).toBeAttached();
+      await expect(button).toBeFocused();
+      await expect(button).toHaveCSS('outline-style', 'solid');
+      await expect(page).toHaveURL(url);
+      expect(await historyLength(page)).toBe(entries);
+      await expect(page.locator('html')).toHaveAttribute('data-history-writes', '0');
+    }
+
+    // A later independent scroll may publish normally; the restore above did not write even a replacement.
+    await port.evaluate((el) => el.scrollBy({ top: 320, behavior: 'instant' }));
+    await expect(page.getByTestId('grid-fragment')).not.toHaveText('grid-card-8');
+    expect(await historyLength(page)).toBe(entries);
+  });
+
+  test(`explicit restore clamps to both limits in the ${continuous ? 'document' : 'bordered scrollport'}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 580, height: 760 });
+    const port = continuous ? page.locator('html') : viewport(page);
+    for (const limit of ['upper', 'lower']) {
+      await page.goto(`${continuous ? documentRoute : route}?limit=${limit}#grid-card-8`);
+      if (limit === 'lower') await page.reload();
+      await offset(page, 8, 0, continuous);
+      await scenario(page).selectOption(limit);
+      await switchLayout(page).focus();
+      await page.keyboard.press('Enter');
+      await expect(restoreStatus(page)).toContainText('clamped');
+      await expect
+        .poll(() =>
+          port.evaluate(
+            (el, top) => (top ? el.scrollTop : el.scrollHeight - el.clientHeight - el.scrollTop),
+            limit === 'upper',
+          ),
+        )
+        .toBeLessThanOrEqual(1);
+      await expect(page).toHaveURL(new RegExp('#grid-card-8$'));
+    }
+  });
+}
+
+test('can cancel a missing card by keyboard without moving when it later renders', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 580, height: 760 });
+  await page.goto(`${route}#grid-card-8`);
+  await offset(page, 8, 0);
+  await monitorHistory(page);
+  await scenario(page).selectOption('delay');
+  const button = switchLayout(page);
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await expect(restoreStatus(page)).toContainText('Restoring');
+  const { anchor } = JSON.parse(
+    (await page.getByTestId('grid-position-snapshot').textContent()) ?? 'null',
+  ) as { anchor: string };
+  const waitingCard = page.locator(`#${anchor}`);
+  await expect(waitingCard).toHaveCount(0);
+  await page.keyboard.press('Tab');
+  const cancel = page.getByRole('button', { name: 'Cancel restore' });
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(restoreStatus(page)).toContainText('cancelled');
+  const baseline = await scrollTop(page);
+  await page.keyboard.press('Tab');
+  const renderCard = page.getByRole('button', { name: 'Render waiting card' });
+  await expect(renderCard).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(waitingCard).toBeAttached();
+  await expect(renderCard).toBeFocused();
+  expect(await scrollTop(page)).toBe(baseline);
+  await expect(page.locator('html')).toHaveAttribute('data-history-writes', '0');
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.getByRole('button', { name: 'Reset demo' }).click();
+  await expect(restoreStatus(page)).toHaveText('Layout: compact · Ready');
+  await expect.poll(() => scrollTop(page)).toBe(0);
 });
 
 test('sorting a partly visible document section does not move the document or focus', async ({

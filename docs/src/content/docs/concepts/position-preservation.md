@@ -20,7 +20,17 @@ After initial restoration, content and layout can shift dynamically due to async
 
 The distinction between initial URL fragments, live visible sections, and intentional user navigation ensures seamless reading continuity. When reading halfway through a 1200px card, layout reflows preserve the section's relative pixel position rather than resetting to the card header.
 
-### Live section tracking vs URL debouncing
+## Preserve a position across an explicit layout change
+
+For an application-controlled switch (such as grid to list), call [`capturePosition()`](https://devzwo.github.io/ngx-magic-scroll/api/classes/magicscrolldirective/#captureposition) **before** changing layout. It reads the current geometry instead of the URL or debounced scroll spy. The snapshot is `{ anchor, displacement }`: a public ID without `#` and a signed distance in CSS pixels. A local reading target contributes its nearest eligible public ancestor's ID **and geometry**. If no suitable public anchor is measurable, capture returns `null`.
+
+After requesting the new layout, pass the snapshot to [`restorePosition()`](https://devzwo.github.io/ngx-magic-scroll/api/classes/magicscrolldirective/#restoreposition) with an `AbortSignal`. It waits for that exact public ID in the same logical scroll region and uses the **current** header and scrollport. The reading line starts at viewport coordinate `0` for document scrolling; for nested scrolling it starts at the scrollport's border-box top plus `clientTop`. Add the effective header offset in either case. Negative displacement places the anchor top above this line; positive places it below.
+
+The result is `completed` within one CSS pixel or `clamped` at the nearest physical scroll limit. `cancelled` means the signal, a newer request, a qualifying scroll gesture, explicit navigation, destruction, or a non-browser environment stopped the operation. `unavailable` indicates invalid data or an ineligible or lost target; a target that has not rendered or cannot yet be measured while waiting does not time out. Explicit restoration does not move focus, write the URL or history, or replace the Router's restoration state. A later independent scroll can still update the fragment through the normal spy.
+
+This is separate from automatic resize and reflow compensation. A pixel distance cannot track the same text after arbitrary rewrapping. The library does not store snapshots or replay them on Back/Forward. See the [complete layout-switch recipe](../../recipes/reading-position/) and try the [Responsive Grid demo](/ngx-magic-scroll/demo/#/responsive-grid).
+
+## Live section tracking vs URL debouncing
 
 While scrolling, the active visible section geometry and anchor-relative pixel displacement are captured in real time, whereas updates to the browser's URL router are debounced by `debounceTime` (default 500ms) to avoid cluttering browser history during continuous motion. When automatic realignment or data updates occur during this debounce interval, `ngx-magic-scroll` preserves the real-time visible section and displacement rather than falling back to a stale URL anchor.
 
