@@ -87,6 +87,14 @@ sequenceDiagram
         end
         Task-->>Region: Completed or clamped
         Region-->>App: Result without URL or focus changes
+        alt Delayed scroll on the same port at the restored coordinates
+            DOM->>Region: Scroll notification
+            Note over Region: Keep marker, no fragment publication
+        else Port changes or subsequent scroll moves the port
+            Region->>Region: Clear restore marker
+            DOM->>Region: Independent scroll
+            Note over Region: Update live anchor, debounce fragment publication
+        end
     else Abort, gesture or supersession
         Region->>Task: Cancel and release queued work
         Task-->>App: Cancelled
@@ -94,6 +102,8 @@ sequenceDiagram
 ```
 
 Displacement is measured in viewport coordinates: `anchorRect.top - (contentEdge + headerHeight + gap)`. The document edge is `0`; an element scrollport's edge is `scrollportRect.top + clientTop`. Clamp the computed scroll offset, not the snapshot. Browser tests must use independent DOM rectangles and scroll limits rather than `capturePosition()` as an oracle for both measurements. Check delayed own scroll events and later independent movements separately so neither a history write nor a surviving suppression is hidden.
+
+The restore marker pairs the scroll event target with the element that supplies `scrollTop` and `scrollLeft`. For document scrolling these are `Document` and its `scrollingElement` (falling back to the root element). Rebinding discards the old marker; internal calls without an event neither consume it nor publish the restored position.
 
 ## Project philosophy
 

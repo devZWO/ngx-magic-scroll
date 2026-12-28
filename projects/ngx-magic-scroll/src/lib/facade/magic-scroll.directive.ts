@@ -151,6 +151,7 @@ const SCROLL_KEYS = new Set([
 ]);
 
 const OVERLAY_SCROLLBAR_EDGE_SIZE = 16;
+const DESTINATION_HOLD_TOLERANCE = 1;
 
 function isAtOverlayScrollbarEdge(
   position: number,
@@ -430,6 +431,7 @@ export class MagicScrollDirective {
   };
   private positionRestore?: ReturnType<typeof createRestorePositionTask>;
   private positionRestoreScroll?: {
+    readonly target: HTMLElement | Document;
     readonly scrollable: HTMLElement;
     readonly top: number;
     readonly left: number;
@@ -1088,23 +1090,53 @@ export class MagicScrollDirective {
 
   /**
    * Measures the current reading position without scrolling, focusing or publishing a fragment.
-   * When the geometrically active anchor is local, measures its nearest public ancestor instead.
+   * Prefers a deliberate navigation or restore target while it still overlaps the reading area
+   * and its measured displacement is within one CSS pixel of the established hold. Otherwise,
+   * selects geometrically among measurable anchors. A local winner contributes its nearest
+   * eligible public ancestor's geometry.
    *
    * @returns A snapshot of the current public anchor, or `null` when none can be measured.
    * @category Navigation
    */
   capturePosition(): MagicScrollPosition | null {
     if (!this.document.defaultView) return null;
-    const active = this.calculateNearestAnchor();
-    const target = active === undefined ? undefined : this.getPublicAnchorForId(active);
+    const offset = this.measurePositionOffset();
+    const anchors = this.anchors();
+    const winner =
+      this.getHeldCaptureAnchor(anchors, offset) ?? this.getGeometricCaptureAnchor(anchors, offset);
+    const target = winner && getNearestPublicAnchor(winner, this.host, this.options());
     if (
       !target ||
       target.id.startsWith('#') ||
       !hasVisibleLayoutBox(target, this.host, this.document)
     )
       return null;
-    const { displacement } = this.measureAnchorPosition(target, this.measurePositionOffset());
+    const { displacement } = this.measureAnchorPosition(target, offset);
     return Number.isFinite(displacement) ? { anchor: target.id, displacement } : null;
+  }
+
+  private getHeldCaptureAnchor(
+    anchors: readonly HTMLElement[],
+    offset: number,
+  ): HTMLElement | undefined {
+    const { stickyDestination, stickyDisplacement } = this;
+    if (stickyDestination === null || stickyDisplacement === undefined) return undefined;
+    const target = anchors.find((el) => el.id === stickyDestination);
+    if (!target || !hasVisibleLayoutBox(target, this.host, this.document)) return undefined;
+    const displacement = this.measureReadingAreaDisplacement(target, offset);
+    return displacement !== undefined &&
+      Math.abs(displacement - stickyDisplacement) <= DESTINATION_HOLD_TOLERANCE
+      ? target
+      : undefined;
+  }
+
+  private getGeometricCaptureAnchor(
+    anchors: readonly HTMLElement[],
+    offset: number,
+  ): HTMLElement | undefined {
+    const candidates = anchors.filter((el) => hasVisibleLayoutBox(el, this.host, this.document));
+    const active = this.calculateNearestAnchor(candidates, offset);
+    return candidates.find((el) => el.id === active);
   }
 
   /**
@@ -1205,6 +1237,7 @@ export class MagicScrollDirective {
 
   private rememberPositionRestoreScroll(scrollable: HTMLElement): void {
     this.positionRestoreScroll = {
+      target: this.target()!,
       scrollable,
       top: scrollable.scrollTop,
       left: scrollable.scrollLeft,
@@ -1453,12 +1486,15 @@ export class MagicScrollDirective {
    * Computes the nearest visible anchor according to current viewport geometry, header offsets,
    * bottom offsets, and reading direction thresholds.
    */
-  private calculateNearestAnchor(): string | undefined {
+  private calculateNearestAnchor(
+    anchors = this.anchors(),
+    offset = this.offset(),
+  ): string | undefined {
     return this.nearest.getNearestAnchor({
       hostElement: this.host,
-      anchors: this.anchors(),
+      anchors,
       scrollable: this.scrollable(),
-      headerOffset: this.offset(),
+      headerOffset: offset,
       bottomOffset: this.options().bottomOffset,
       activationThreshold: this.options().activationThreshold,
     });
@@ -1497,7 +1533,7 @@ export class MagicScrollDirective {
    */
   private isHeldAt(displacement: number): boolean {
     this.stickyDisplacement ??= displacement;
-    return Math.abs(displacement - this.stickyDisplacement) <= 1;
+    return Math.abs(displacement - this.stickyDisplacement) <= DESTINATION_HOLD_TOLERANCE;
   }
 
   /**
@@ -1507,8 +1543,14 @@ export class MagicScrollDirective {
   private measureVisibleDisplacement(anchorId: string): number | undefined {
     const anchorEl = this.anchors().find((el) => el.id === anchorId);
     if (!anchorEl?.isConnected) return undefined;
-    const { rect, displacement, topBoundary, viewportBottom } =
-      this.measureAnchorPosition(anchorEl);
+    return this.measureReadingAreaDisplacement(anchorEl, this.offset());
+  }
+
+  private measureReadingAreaDisplacement(anchor: HTMLElement, offset: number): number | undefined {
+    const { rect, displacement, topBoundary, viewportBottom } = this.measureAnchorPosition(
+      anchor,
+      offset,
+    );
     const bottomBoundary = Math.max(
       topBoundary,
       viewportBottom - Math.max(0, this.options().bottomOffset),
@@ -1763,6 +1805,7 @@ export class MagicScrollDirective {
   private refreshTarget(): void {
     const target = this.scrollable() ?? this.document;
     if (target !== this.target()) {
+      this.positionRestoreScroll = undefined;
       this.detachListeners();
       this.target.set(target);
       this.attachListeners(target);
@@ -2201,15 +2244,22 @@ export class MagicScrollDirective {
     if (this.positionRestore) return;
     const positionScroll = this.positionRestoreScroll;
     if (positionScroll) {
-      // Scroll notifications can be coalesced and delivered after the final measurement. Resume
-      // the spy only for an actual, later movement, not a delayed event at the restored offset.
-      if (
-        !event ||
-        (positionScroll.scrollable.scrollTop === positionScroll.top &&
-          positionScroll.scrollable.scrollLeft === positionScroll.left)
-      )
-        return;
-      this.positionRestoreScroll = undefined;
+      // An internal layout refresh must not publish the restored position or consume the marker.
+      if (!event) return;
+      if (event.target === positionScroll.target) {
+        // Document receives the notification, but its scrolling element owns the coordinates.
+        const scrollable =
+          positionScroll.target === this.document
+            ? (this.document.scrollingElement ?? this.document.documentElement)
+            : positionScroll.target;
+        if (
+          scrollable === positionScroll.scrollable &&
+          scrollable.scrollTop === positionScroll.top &&
+          scrollable.scrollLeft === positionScroll.left
+        )
+          return;
+        this.positionRestoreScroll = undefined;
+      }
     }
     const completion = this.nativeCompletionScroll;
     if (event && completion) {

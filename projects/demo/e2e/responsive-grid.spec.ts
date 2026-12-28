@@ -109,6 +109,52 @@ async function monitorHistory(page: Page) {
   });
 }
 
+test('captures the same card again after restoring it beside its row leader', async ({ page }) => {
+  await page.setViewportSize({ width: 580, height: 760 });
+  await page.goto(`${route}#grid-card-8`);
+  await offset(page, 8, 0);
+  const button = switchLayout(page);
+  const grid = page.locator('.card-grid');
+  const snapshot = page.getByTestId('grid-position-snapshot');
+  const id = 'grid-card-8';
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await expect(restoreStatus(page)).toHaveText('Layout: expanded · completed');
+
+  // Keep the expanded list single-column while giving the next layout room for three columns.
+  await page.setViewportSize({ width: 1024, height: 760 });
+  await expect(grid).toHaveClass(/\bexpanded\b/);
+  await offset(page, 8, 0);
+  const beforeRestore = await readingDisplacement(page, id, false);
+  await page.keyboard.press('Enter');
+  await expect(restoreStatus(page)).toHaveText('Layout: compact · completed');
+  await expect(grid).not.toHaveClass(/\bexpanded\b/);
+  const firstSnapshot = JSON.parse(await snapshot.innerText()) as {
+    anchor: string;
+    displacement: number;
+  };
+  expect(firstSnapshot.anchor).toBe(id);
+  expect(Math.abs(firstSnapshot.displacement - beforeRestore)).toBeLessThanOrEqual(1);
+
+  const leader = (await card(page, 7).boundingBox())!;
+  const restored = (await card(page, 8).boundingBox())!;
+  expect(Math.abs(leader.y - restored.y)).toBeLessThanOrEqual(1);
+  expect(leader.x + leader.width).toBeLessThan(restored.x);
+  const beforeRecapture = await readingDisplacement(page, id, false);
+  expect(Math.abs(beforeRecapture - firstSnapshot.displacement)).toBeLessThanOrEqual(1);
+
+  await page.keyboard.press('Enter');
+  await expect(grid).toHaveClass(/\bexpanded\b/);
+  await expect(restoreStatus(page)).toHaveText('Layout: expanded · completed');
+  const recaptured = JSON.parse(await snapshot.innerText()) as {
+    anchor: string;
+    displacement: number;
+  };
+  expect(recaptured.anchor).toBe(id);
+  expect(Math.abs(recaptured.displacement - beforeRecapture)).toBeLessThanOrEqual(1);
+  await expect(button).toBeFocused();
+});
+
 for (const continuous of [false, true]) {
   test(`explicit restores settle within one pixel in the ${continuous ? 'document' : 'bordered scrollport'}`, async ({
     page,
