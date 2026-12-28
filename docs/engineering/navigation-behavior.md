@@ -22,6 +22,21 @@ Record the decision and rationale. Reflect the agreed scope in acceptance criter
 
 **Illustrative decision request (EFF-01, INT-04).** A feature needs to scroll to a section and focus a child control. Should it also wait for a control rendered later? Limiting focus to a control present when scrolling finishes avoids another wait, but leaves late controls unfocused. Supporting late controls requires a defined wait and cancellation policy. Either way, an interrupted request must never move focus later. This example leaves the scope of [#49](https://github.com/devZWO/ngx-magic-scroll/issues/49) open.
 
+## Regression evidence
+
+For every relevant behavior change, assess all four dimensions in the ticket or implementation plan. Recheck them against the final change. Link existing automated tests that exercise the relevant conditions and assertions. Add or extend tests for the highest-risk interactions that lack coverage. One test can cover several dimensions.
+
+| Dimension | What to verify |
+| --- | --- |
+| Intended behavior | The public operation produces the agreed result under the stated conditions. |
+| Forbidden effects | The operation leaves protected state alone. Observe writes and events that could be undone before the final assertion. |
+| Interactions | A competing operation, user action or layout change preserves the guarantees of the other features involved. |
+| Over time | Pending callbacks and delayed events settle without reviving stale work. A later independent action still works. |
+
+Prioritize by likely user impact and exposure to regressions. Use Vitest for controlled ordering and Playwright for real browser effects. In the PR, connect each material risk to a test and its actual result. Distinguish missing coverage from checks that could not run. Briefly explain inapplicable dimensions. Exhaustive combinations and four separate tests per change are unnecessary.
+
+If an intended change conflicts with an existing regression expectation, [ask the PO to resolve the conflict](#when-a-product-decision-is-needed) before changing that expectation. Preserve checks for unaffected guarantees.
+
 ## Reading the matrices
 
 - A request names a destination. A held destination can retain precedence over geometry while eligible. The live anchor can be local. The published fragment can lag behind it or refer to its public ancestor.
@@ -122,9 +137,13 @@ Derive regression cases from observable behavior. Keep the fixture independent o
 
 ## Regression scenario to verify
 
-For INT-05, interrupt a partly completed restore from A toward B. Trigger a layout change and let queued frames, scroll events and publication debounce settle. Check for no rollback to A, no continued alignment to B, no focus transfer and no URL or history write caused by the cancelled request. Then make a distinct user scroll and verify normal publication resumes. Separate the user's own movement from the cancelled work when observing writes.
+**INT-05 · Partial restoration, interruption and recovery.** The [regional cancellation test][regional] covers cancellation while waiting for a missing target. The following sequence also exercises actual movement and recovery. Treat it as a test plan until verified.
 
-Use the [browser scenarios][grid] and [state preservation test][state] as starting points. Record evidence for each phase separately. A passing result for a single method does not establish the entire sequence.
+1. With fragment publication enabled, start restoring from A toward B. Observe partial movement before interrupting the restore with a user gesture in the same region. Assert a cancelled result and record the reading position after the gesture.
+2. Trigger a layout change. Let queued frames, scroll events and publication debounce settle. Assert that the cancelled request neither rolls back to A nor resumes alignment to B. It must cause no focus transfer, fragment publication or history write. Track events as well as final values, separating the gesture's own effects from the cancelled work.
+3. Scroll independently to a different eligible public anchor C. Verify that publication resumes and the URL reflects C. This catches implementations that suppress publication permanently.
+
+Use the [browser scenarios][grid] and [state preservation test][state] as starting points. Record evidence for each phase separately.
 
 [scroll]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/magic-scroll.directive.ts#L1291-L1340
 [measure]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/magic-scroll.directive.ts#L2329-L2339

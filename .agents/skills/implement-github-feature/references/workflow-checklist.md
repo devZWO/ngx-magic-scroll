@@ -7,6 +7,11 @@ Apply the [documentation responsibilities](../../../../CONTRIBUTING.md#documenta
 - [ ] **Ticket draft.** Use the [behavior matrices](../../../../docs/engineering/navigation-behavior.md#review-a-feature-or-improvement) to identify affected IDs, new interactions and guarantees at risk. Surface any product decision with a recommendation and the effects of simpler or narrower options.
 - [ ] **Implementation.** Recheck the relevant rows against the actual change, including direct requests without a ticket. Follow the [PO decision process](../../../../docs/engineering/navigation-behavior.md#when-a-product-decision-is-needed) for unresolved conflicts. Update affected rows and evidence in the same change.
 
+## Plan and verify regression coverage
+
+- [ ] For each relevant behavior change, assess [intended behavior, forbidden effects, interactions and outcomes over time](../../../../docs/engineering/navigation-behavior.md#regression-evidence). Include recovery after interruption where relevant. Identify the highest-risk interactions in the ticket or plan.
+- [ ] Automate those interactions. Reuse existing tests that exercise the risk, fill gaps and report test results against the affected matrix IDs where applicable. Explain missing evidence or inapplicable dimensions. Resolve any conflict with intended behavior through the PO decision process before changing a regression expectation.
+
 ## Make the feature observable
 
 - [ ] Extend a matching example in `projects/demo/src/app/`. For options, check `scroll-options.ts` and `param-help.data.ts`. For new examples, check `examples.ts` and `app.routes.ts`. Give users a starting state, instructions, visible expected outcome and a reset or retry. Show the default and changed behavior plus a meaningful failure or boundary case. Use the same public imports a consumer would use.
