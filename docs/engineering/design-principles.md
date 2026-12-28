@@ -1,6 +1,6 @@
 # Navigation design principles
 
-**Design review.** The distinction between boundaries and goals is agreed. The priority order for competing actions remains a proposal. They do not change the public API or certify current behavior. Use the [navigation guide](../src/content/docs/concepts/url-state-and-navigation.md), [position guide](../src/content/docs/concepts/position-preservation.md) and public TSDoc to check the contract. Cite tests separately as evidence. Surface any disagreement before changing behavior.
+**Agreed design rules.** The boundaries, goals and conflict resolution order guide design reviews. They do not change the public API or certify current behavior. Use the [navigation guide](../src/content/docs/concepts/url-state-and-navigation.md), [position guide](../src/content/docs/concepts/position-preservation.md) and public TSDoc to check the contract. Cite tests separately as evidence. Surface any disagreement before changing behavior.
 
 ## How to apply the principles
 
@@ -36,13 +36,19 @@ For example, the policy for which gestures interrupt a pending restoration can d
 
 ## Resolve a conflict
 
-1. **Check eligibility.** Identify the owner, region, request lifetime and allowed effects. Exclude any action that violates application ownership, public identity or accessibility. Priority cannot grant a missing permission.
-2. **Resolve competing work (proposed order).** Compare only actions that compete for the same effect in the same context. Respect relevant interruption or cancellation first. Among still-valid requests, prefer deliberate navigation over restoration, and restoration over automatic correction of an older reading position. A newer visit can invalidate the entire earlier request. Observation can continue in parallel.
-3. **Choose the destination separately.** A fresh link identifies a public target. Reflow preserves the current reading context. For history traversal, first identify the visit and the applicable return policy. URL equality alone cannot select a visit.
-4. **Check the outcome after delayed events.** Exercise the conflict through the public API. Assert both the intended result and the absence of forbidden effects after queued tasks, scroll events and pending publication have settled.
+1. **Check validity before replacing work.** Check the incoming request against the seven boundaries and its own admission rules. Reject an invalid or already aborted request without displacing valid work. A new navigation or activated history entry can invalidate an older request. Recheck the owner, visit and request lifetime before each delayed effect.
+2. **Identify the conflict.** Compare only actions competing for the same effect in the same context. Identify the affected region or shared resource, such as document focus or the active history entry. Independent observation and measurement may continue in parallel.
+3. **Apply priority to eligible actions.** Relevant current user input takes precedence, followed by explicit navigation, then restoration, then automatic correction after a layout change. Priority cannot revive a cancelled request or authorize a new effect.
+
+### Destination and verification
+
+1. **Choose the destination separately.** A fresh link identifies a public target. Reflow preserves the current reading context. For history traversal, first identify the visit and the applicable return policy. URL equality alone cannot select a visit.
+2. **Check the outcome after delayed events.** Exercise the conflict through the public API. Assert both the intended result and the absence of forbidden effects after queued tasks, scroll events and pending publication have settled.
 
 ### Review examples
 
+- **Back while a link target is loading (DP-01, DP-12).** A link starts navigation to B. Back activates the previous visit and invalidates the pending navigation. When B appears, the old request must leave scroll position, focus and URL alone. The return policy for the active visit determines the destination. Compare [INT-02 and INT-19](navigation-behavior.md) for related cases. This combined scenario needs separate verification.
+- **An invalid replacement arrives (DP-07, DP-12).** While a valid restore is waiting, submit a malformed snapshot or an already aborted request. The original restore must remain eligible to finish. See [INT-07 and INT-11](navigation-behavior.md) for restore and wait coverage.
 - **A target appears after interruption (DP-01, DP-12).** An interrupted restoration to B must leave the reader at C when B renders. A separate readiness wait can still report readiness if its own cancellation policy allows it. That result cannot revive the old navigation.
 - **Two cards share a row (DP-02, DP-13).** After restoring the second card, capture again. Check its identity and fresh signed displacement. At a fractional scroll limit, check that correction stops. See the [grid scenarios](../../projects/demo/e2e/responsive-grid.spec.ts) and [facade tests](../../projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts).
 - **Publication follows movement (DP-06, DP-11).** After explicit position restoration, verify that delayed events from that movement leave the URL and history untouched. Then scroll independently and verify normal publication can resume.
