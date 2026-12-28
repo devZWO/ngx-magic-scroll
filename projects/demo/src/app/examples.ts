@@ -1,5 +1,6 @@
 import {
   Component,
+  afterRenderEffect,
   computed,
   DestroyRef,
   ElementRef,
@@ -7,7 +8,7 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { rxResource } from '@angular/core/rxjs-interop';
+import { rxResource, toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatDrawerContent, MatSidenavModule } from '@angular/material/sidenav';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -22,6 +23,7 @@ import {
   provideMagicScroll,
   ScrollAnchorDirective,
 } from '@devzwo/ngx-magic-scroll';
+import { DOCUMENT_READING_SESSION } from './document-reading-session';
 
 @Component({
   imports: [
@@ -32,8 +34,15 @@ import {
     ActiveZoneOverlay,
     MatFormFieldModule,
     MatInputModule,
+    ParamHelpButton,
   ],
   providers: [provideMagicScroll({ anchorPrefixes: ['kapitel-'] })],
+  styles: [
+    '.reading-project { min-block-size: 84rem; }',
+    '.reading-project .reading-paragraph { min-block-size: 31rem; }',
+    '.reading-project .reading-marker { margin-block-start: 0; }',
+    '.reading-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; }',
+  ],
   template: `<h1>Document · Synchronize anchors</h1>
     <p>Scrolling updates the active section and the URL fragment.</p>
     <p><a routerLink="/slow-lazy">Open delayed lazy page</a></p>
@@ -73,6 +82,80 @@ import {
     <p>
       Active anchor: <output>{{ scroll.activeAnchor() }}</output>
     </p>
+    <section aria-labelledby="reading-history-title">
+      <h2 id="reading-history-title">Reading position on Back and Forward</h2>
+      <p class="reading-controls">
+        <a
+          routerLink="/document"
+          [queryParams]="{ reading: 'on' }"
+          fragment="kapitel-project"
+          (click)="resetReading()"
+          >Enable reading history</a
+        >
+        <a
+          routerLink="/document"
+          [queryParams]="{ reading: 'off' }"
+          fragment="kapitel-project"
+          (click)="resetReading()"
+          >Compare with reading history off</a
+        >
+        <a
+          routerLink="/document"
+          [queryParams]="{ reading: 'missing' }"
+          fragment="kapitel-3"
+          (click)="resetReading()"
+          >Try a missing project</a
+        >
+        <app-param-help paramId="historyPosition" />
+      </p>
+      @if (readingMode()) {
+        <ol>
+          <li>Choose <strong>Read Budget assumptions</strong> and open its details link.</li>
+          <li>
+            From the details page, start a second visit. Read <strong>Delivery risks</strong> and
+            open its details link.
+          </li>
+          <li>
+            Use your browser’s Back and Forward buttons or keyboard shortcuts to revisit both
+            places.
+          </li>
+        </ol>
+        <p role="status" aria-label="Reading history result">
+          @if (readingMode() === 'off') {
+            Reading history is off. Back returns to the project heading, not the paragraph.
+          } @else if (readingMode() === 'missing') {
+            @if (projectAbsent()) {
+              Project unavailable. Back falls back to the Chapter 3 fragment.
+            } @else {
+              Read a paragraph, open its details and choose Remove project from this view. The
+              public fragment stays at Chapter 3.
+            }
+          } @else {
+            Reading history is on. Back and Forward restore each visit’s paragraph without moving
+            focus.
+          }
+        </p>
+        <p class="reading-controls">
+          @if (!projectAbsent()) {
+            <button type="button" (click)="readParagraph(viewport, 'budget')">
+              Read Budget assumptions
+            </button>
+            <button type="button" (click)="readParagraph(viewport, 'risks')">
+              Read Delivery risks
+            </button>
+          }
+          <a
+            [routerLink]="['/document']"
+            [queryParams]="{ reading: 'on' }"
+            fragment="kapitel-project"
+            target="_blank"
+            rel="noopener"
+            >Open public project link in a new tab</a
+          >
+          <a routerLink="/document" (click)="resetReading()">Reset reading demo</a>
+        </p>
+      }
+    </section>
     <div class="viewport" #viewport>
       @if (showOverlay()) {
         <app-active-zone-overlay
@@ -88,6 +171,28 @@ import {
             <h2>{{ id }}</h2>
             <h3 [id]="'zwischen-' + id">Intermediate heading</h3>
             <p>A vertically scrollable document with stable section anchors.</p>
+            @if (id === 'kapitel-3' && readingMode() && !projectAbsent()) {
+              <article class="reading-project" [scrollAnchor]="'kapitel-project'">
+                <h3>Project: Riverside renewal</h3>
+                <p>Read the two paragraphs below. Both belong to this one public project anchor.</p>
+                <div class="reading-paragraph" data-reading-paragraph="budget">
+                  <h4 class="reading-marker">Budget assumptions</h4>
+                  <p>The estimate assumes crews can reuse the existing footpath foundations.</p>
+                  <a routerLink="/document/detail/budget" queryParamsHandling="preserve"
+                    >Open budget details</a
+                  >
+                </div>
+                <div class="reading-paragraph" data-reading-paragraph="risks">
+                  <h4 class="reading-marker">Delivery risks</h4>
+                  <p>
+                    Spring floods could delay access to the eastern bank and move the opening date.
+                  </p>
+                  <a routerLink="/document/detail/risks" queryParamsHandling="preserve"
+                    >Open delivery details</a
+                  >
+                </div>
+              </article>
+            }
             @if (id === 'kapitel-1') {
               <div [scrollAnchor]="'spezial-notiz'" class="demo-note">
                 <p><strong>Explicit scrollAnchor:</strong> Eligible in explicit and all modes.</p>
@@ -126,6 +231,15 @@ import {
     </div>`,
 })
 export class DocumentExample {
+  private readonly route = inject(ActivatedRoute);
+  private readonly readingSession = inject(DOCUMENT_READING_SESSION);
+  private readonly query = toSignal(this.route.queryParamMap, { requireSync: true });
+  readonly readingMode = computed(() => this.query().get('reading'));
+  readonly projectAbsent = computed(
+    () => this.readingMode() === 'missing' && this.readingSession(),
+  );
+  private readonly isReadingAnchorAbsent = (anchor: string) =>
+    anchor === 'kapitel-project' && this.projectAbsent();
   readonly sections = ['kapitel-1', 'kapitel-2', 'kapitel-3', 'kapitel-4', 'kapitel-5'];
   readonly navSections = [
     'kapitel-1',
@@ -170,9 +284,35 @@ export class DocumentExample {
       ignoreWhenInView: this.visibility(),
       debounceTime: this.debounceTime(),
       preserveOnLayoutChange: this.preserveOnLayoutChange(),
+      historyPosition:
+        this.readingMode() === 'on' || this.readingMode() === 'missing'
+          ? { regionKey: 'document-reading-demo', isAnchorAbsent: this.isReadingAnchorAbsent }
+          : false,
       ...selectionConfig,
     };
   });
+  constructor() {
+    afterRenderEffect((onCleanup) => {
+      if (this.readingMode() === 'missing') onCleanup(this.scroll().suspendPublication());
+    });
+  }
+
+  resetReading(): void {
+    this.readingSession.set(false);
+  }
+
+  readParagraph(viewport: HTMLElement, paragraph: 'budget' | 'risks'): void {
+    const marker = viewport.querySelector(`[data-reading-paragraph="${paragraph}"]`);
+    if (!marker) return;
+    viewport.scrollBy({
+      top:
+        marker.getBoundingClientRect().top -
+        viewport.getBoundingClientRect().top -
+        viewport.clientTop -
+        this.scroll().offset(),
+      behavior: 'instant',
+    });
+  }
   jump(id: string) {
     const executed = this.scroll().scrollTo(id, {
       focus: this.focusTransfer(),

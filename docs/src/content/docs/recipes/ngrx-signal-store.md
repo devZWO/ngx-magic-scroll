@@ -126,7 +126,38 @@ This is an alternative for an existing store; it requires that store to expose `
 This recipe demonstrates the adapter and initial readiness. Store lifetime, caching, concurrency and filtering remain application responsibilities; use an existing root-provided store without adding a second component provider if you want to retain its state between pages.
 
 - [Return to a list](../return-to-list/) covers route fragments and detail navigation.
+- [Resume a reading position on Back and Forward](../history-reading-position/) covers opt-in displacement restoration within an anchor.
 - [Sticky master–detail](../sticky-master-detail/) combines the source with a portfolio layout.
 - [Paginated lists](../paginated-lists/) explains saved load ranges and later data corrections.
 
 See the [NgRx Signal Store guide](https://ngrx.io/guide/signals/signal-store) for store design and additional features.
+
+## Confirm a saved project is absent
+
+For the history opt-in, keep `scrollSource` unchanged. Define `options` in the component as `projectHistoryOptions(this.store)` and bind `[scrollOptions]="options"` on its region. Use this callback only when the store's successful response is the **complete** set of projects for the current view. A paginated or filtered store needs a separate completeness check for that view. A failed request is not proof of absence, even if the store still holds an older set.
+
+<!-- recipe-check: store-project-history.options.ts -->
+
+```ts
+import type { MagicScrollOptions } from '@devzwo/ngx-magic-scroll';
+import type { ProjectsStore } from './projects.store';
+
+export function projectHistoryOptions(
+  store: InstanceType<typeof ProjectsStore>,
+): MagicScrollOptions {
+  return {
+    historyPosition: {
+      regionKey: 'portfolio-projects',
+      isAnchorAbsent: (anchor) => {
+        if (!anchor.startsWith('project-') || store.loading() || store.error() !== null)
+          return false;
+        const completeProjects = store.projects();
+        return (
+          completeProjects !== undefined &&
+          !completeProjects.some((project) => 'project-' + project.id === anchor)
+        );
+      },
+    },
+  };
+}
+```

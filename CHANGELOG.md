@@ -4,6 +4,8 @@
 
 ### Features
 
+- Opt in to per-entry reading-position restoration on browser Back/Forward with `MagicScrollOptions.historyPosition` ([#27](https://github.com/devZWO/ngx-magic-scroll/issues/27)). Duplicate URLs can resume different positions without changing public links, focus, or unrelated history state. See the [Document demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/document) and [integration recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/history-reading-position/).
+
 - Add `MagicScrollDirective.resolvePublicAnchor(id)` to query the current public ID for a public or local target without scrolling, focusing, writing URL/history, or waiting for rendering. Applications remain responsible for creating and displaying the share link.
 - Add `MagicScrollDirective.waitForAnchor()` with a required `AbortSignal`, per-region latest-wins behavior, opt-in user-interaction cancellation, and `ready` / `cancelled` / `superseded` results. Waiting does not navigate, scroll, focus, load data, or alter restoration state.
 - Add a typed [wait-for-anchor recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/wait-for-anchor/) and a delayed-render Material Drawer demo flow.

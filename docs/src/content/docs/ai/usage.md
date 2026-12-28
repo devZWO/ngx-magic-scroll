@@ -60,6 +60,7 @@ Select the appropriate recipe and configuration based on application requirement
 | **Async Data (Signal State)**            | [NgRx Signal Store](../../recipes/ngrx-signal-store/) / [TanStack Query](../../recipes/tanstack-query/)            | `[scrollSource]="store.items"` or `[scrollSource]="query.data"`                                            |
 | **Appended / Paginated Lists**           | [Paginated Lists](../../recipes/paginated-lists/)                                                                  | `[scrollSource]="items()"`, automatic top-anchor retention during append                                   |
 | **Cross-Route Return**                   | [Return to List](../../recipes/return-to-list/)                                                                    | Browser history popstate auto-restoration                                                                  |
+| **Back/Forward Inside a Section**        | [History Reading Position](../../recipes/history-reading-position/)                                                | `historyPosition: { regionKey: 'project-document' }`                                                       |
 | **Sticky Header / Layout Offset**        | [Sticky Master-Detail](../../recipes/sticky-master-detail/)                                                        | `[scrollOptions]="{ headerSelector: '.sticky-header' }"` or `headerOffset` for a fixed offset              |
 | **Drawer / Nested Container**            | [Material Drawer](../../recipes/material-drawer/)                                                                  | `[magicScroll]` directly on the scrolling overflow container                                               |
 | **Dynamic Reflow / Accordion**           | [Position Preservation](../../concepts/position-preservation/)                                                     | `provideMagicScroll({ preserveOnLayoutChange: true })`                                                     |
@@ -133,6 +134,32 @@ See the [content-update guide](../../concepts/responsive-reading-position/) for 
 - Capture before changing the layout. The snapshot is the public ID without `#` and a signed, finite CSS-pixel displacement; a local winner maps to its public ancestor's geometry. Handle `null` without guessing a target.
 - Restore in the same logical region with a caller-owned `AbortSignal`. The exact target may render later; abort if it never will. Handle `completed` (within one CSS pixel), `clamped` (scroll limit), `cancelled`, and `unavailable`. Instant is the default and overrides smooth when reduced motion is preferred.
 - Keep persistence and navigation separate. Restore never takes focus, writes fragment/history, or updates `restorationStatus()`. An independent later scroll may publish normally. The snapshot does not identify an exact word after reflow.
+
+### 10. Resume a position in browser history
+
+- **Unreleased**: Verify that the installed `MagicScrollOptions` declaration contains `historyPosition` and that the installed Angular and RxJS versions satisfy the package's peers before emitting this integration. If the option is absent, keep the existing Router fragment and bind `scrollSource` for readiness. That alternative returns to the anchor, not to a pixel offset.
+- Use a stable, unique key per logical active region. Do not key positions by the URL or put pixel offsets in the fragment. New visits, reloads and shared links follow the fragment. The option does not persist application data or transfer focus. For an explicit layout switch use the explicit snapshot methods when available, not this option.
+- `isAnchorAbsent` is optional. Do not treat loading, errors, pagination or the absence of a DOM node as proof that an anchor cannot appear. Confirm absence only from a complete, successful result for this view. Cancellation does not request a fragment fallback. See the [history reading position recipe](../../recipes/history-reading-position/) for a full example with conditional targets.
+
+<!-- recipe-check: ai-usage-history-position.ts -->
+
+```ts
+import { Component } from '@angular/core';
+import { MagicScrollDirective, type MagicScrollOptions } from '@devzwo/ngx-magic-scroll';
+
+@Component({
+  selector: 'app-portfolio-reader',
+  imports: [MagicScrollDirective],
+  template: `
+    <main magicScroll [scrollOptions]="options">
+      <section id="portfolio-overview"><h2>Portfolio overview</h2></section>
+    </main>
+  `,
+})
+export class PortfolioReader {
+  readonly options: MagicScrollOptions = { historyPosition: { regionKey: 'portfolio-reader' } };
+}
+```
 
 ## Upgrade & Migration Workflow
 

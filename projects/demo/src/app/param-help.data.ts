@@ -221,6 +221,26 @@ export const PARAM_HELP_INFO: Record<string, ParamHelpInfo> = {
       },
     ],
   },
+  historyPosition: {
+    id: 'historyPosition',
+    title: 'Reading position on Back and Forward',
+    propertyKey: 'historyPosition',
+    summary:
+      'Opt in with a stable region key to resume the reading position of a browser history entry.',
+    impact:
+      'Back and Forward can resume different paragraphs at the same URL. A shared link still opens the public anchor.',
+    scopes: ['provideMagicScroll', '[scrollOptions]'],
+    docLinks: [
+      {
+        label: 'History reading position recipe',
+        url: 'https://devzwo.github.io/ngx-magic-scroll/recipes/history-reading-position/',
+      },
+      {
+        label: 'MagicScrollOptions.historyPosition API',
+        url: 'https://devzwo.github.io/ngx-magic-scroll/api/interfaces/magicscrolloptions/#historyposition',
+      },
+    ],
+  },
   focus: {
     id: 'focus',
     title: 'Focus Transfer',

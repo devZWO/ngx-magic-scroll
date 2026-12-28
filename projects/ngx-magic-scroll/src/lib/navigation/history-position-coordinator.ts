@@ -1,0 +1,316 @@
+import { Location } from '@angular/common';
+import { DestroyRef, DOCUMENT, inject, InjectionToken, signal, untracked } from '@angular/core';
+import {
+  NavigationCancel,
+  NavigationCancellationCode,
+  NavigationEnd,
+  NavigationError,
+  NavigationSkipped,
+  NavigationSkippedCode,
+  NavigationStart,
+  Router,
+} from '@angular/router';
+import type { MagicScrollPosition } from '../facade/magic-scroll.directive';
+import { isLibraryNavigation } from './linked-route-fragment';
+
+const STATE_KEY = '__ngx_magic_scroll_position';
+const WRITE_INTERVAL = 400;
+
+interface Entry {
+  readonly version: 1;
+  readonly document: string;
+  readonly id: number;
+  readonly positions: Record<string, unknown>;
+}
+
+export interface HistoryPositionVisit {
+  readonly entry: number | undefined;
+  readonly navigationId: number | undefined;
+  readonly traversal: boolean;
+  readonly signal: AbortSignal;
+}
+
+export type HistoryPositionCoordinator = ReturnType<typeof createCoordinator>;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function asPosition(value: unknown): MagicScrollPosition | undefined {
+  if (
+    isRecord(value) &&
+    typeof value['anchor'] === 'string' &&
+    value['anchor'].trim() !== '' &&
+    !value['anchor'].startsWith('#') &&
+    typeof value['displacement'] === 'number' &&
+    Number.isFinite(value['displacement'])
+  ) {
+    return { anchor: value['anchor'], displacement: value['displacement'] };
+  }
+  return undefined;
+}
+
+/** Internal and lazy: only an opted-in directive asks its app injector for this token. */
+export const HISTORY_POSITION_COORDINATOR = new InjectionToken('History position coordinator', {
+  providedIn: 'root',
+  factory: () => {
+    const view = inject(DOCUMENT).defaultView;
+    return view
+      ? createCoordinator(view, inject(Router), inject(Location), inject(DestroyRef))
+      : null;
+  },
+});
+
+function createCoordinator(view: Window, router: Router, location: Location, destroy: DestroyRef) {
+  // A reload starts a new document lifetime, even when the browser keeps its history.state.
+  const documentId = `${Date.now()}-${Math.random()}`;
+  let lastId = 0;
+  let timer: number | undefined;
+  let fragmentReplacement: number | undefined;
+  let active: HistoryPositionVisit | undefined;
+  let controller: AbortController | undefined;
+  const visit = signal<HistoryPositionVisit | undefined>(undefined);
+  const registrations = new Map<string, Set<() => MagicScrollPosition | null>>();
+  const registrationRevision = signal(0);
+  const pending = new Map<number, Map<string, MagicScrollPosition>>();
+  let browserTraversal: { readonly entry: number | undefined } | undefined;
+  let navigation: { readonly id: number; readonly target: Entry | undefined } | undefined;
+
+  function readState(): Record<string, unknown> | undefined {
+    try {
+      const state: unknown = view.history.state;
+      // A non-object application state cannot be merged without changing its shape.
+      return state === null ? {} : isRecord(state) ? state : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function readEntry(state: unknown): Entry | undefined {
+    const entry = isRecord(state) && state[STATE_KEY];
+    if (
+      !isRecord(entry) ||
+      entry['version'] !== 1 ||
+      entry['document'] !== documentId ||
+      typeof entry['id'] !== 'number' ||
+      !Number.isSafeInteger(entry['id']) ||
+      entry['id'] < 1 ||
+      entry['id'] > lastId ||
+      !isRecord(entry['positions'])
+    )
+      return undefined;
+    return { version: 1, document: documentId, id: entry['id'], positions: entry['positions'] };
+  }
+
+  function write(state: Record<string, unknown>, entry: Entry): boolean {
+    try {
+      // Omitting the URL preserves the actual browser URL, including Router browserUrl and query.
+      view.history.replaceState({ ...state, [STATE_KEY]: entry }, '');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function stopTimer(): void {
+    if (timer !== undefined) view.clearTimeout(timer);
+    timer = undefined;
+  }
+
+  function flush(): void {
+    stopTimer();
+    const id = visit()?.entry;
+    if (id === undefined) return;
+    const snapshots = pending.get(id);
+    if (!snapshots) return;
+    const state = readState();
+    const entry = readEntry(state);
+    // When Back is pressed the destination can already be visible before Angular hears about it.
+    // Keep the unflushed measurement in memory under the source id, never under the destination.
+    if (!state || entry?.id !== id) return;
+    const positions = { ...entry.positions, ...Object.fromEntries(snapshots) };
+    if (write(state, { ...entry, positions })) pending.delete(id);
+  }
+
+  function record(key: string, value: MagicScrollPosition | null): void {
+    const id = visit()?.entry;
+    if (id === undefined || registrations.get(key)?.size !== 1 || !value) return;
+    const snapshots = pending.get(id) ?? new Map<string, MagicScrollPosition>();
+    snapshots.set(key, value);
+    pending.set(id, snapshots);
+    if (fragmentReplacement === undefined) timer ??= view.setTimeout(flush, WRITE_INTERVAL);
+  }
+
+  function pause(): void {
+    stopTimer();
+    controller?.abort();
+    visit.set(undefined);
+  }
+
+  function activate(traversal: boolean, existing?: Entry, navigationId?: number): void {
+    controller = new AbortController();
+    active = { entry: existing?.id, traversal, navigationId, signal: controller.signal };
+    visit.set(active);
+    if (existing && pending.has(existing.id)) timer = view.setTimeout(flush, WRITE_INTERVAL);
+  }
+
+  function ensureEntry(): void {
+    const current = untracked(visit);
+    if (!current || current.entry !== undefined || !registrations.size) return;
+    const state = readState();
+    if (!state) return;
+    // Reserve an id only after an opted-in region reaches the settled visit. NavigationEnd can
+    // precede the view's new options, even when the same directive instance stays mounted.
+    const next: Entry = { version: 1, document: documentId, id: ++lastId, positions: {} };
+    if (write(state, next)) {
+      active = { ...current, entry: next.id };
+      visit.set(active);
+    }
+  }
+
+  const inFlight = untracked(router.currentNavigation);
+  if (!inFlight) activate(false);
+
+  // Location.subscribe observes browser traversal, not our replaceState calls. Router can emit
+  // IgnoredSameUrlNavigation without emitting NavigationStart, so its trigger alone is not enough.
+  const browserEvents = location.subscribe((event) => {
+    if (!event.pop) return;
+    browserTraversal = { entry: readEntry(event.state)?.id };
+    pause();
+  });
+  const routerEvents = router.events.subscribe((event) => {
+    const current = untracked(router.currentNavigation);
+    const library = isLibraryNavigation(current);
+    if (event instanceof NavigationStart) {
+      if (library) {
+        // The Router's replacement already has the entry state. Keep the visit/restore alive, but
+        // wait to flush until that replacement commits, so its captured state cannot undo our write.
+        stopTimer();
+        fragmentReplacement = event.id;
+        return;
+      }
+      if (event.navigationTrigger === 'imperative' && active && visit() === active) {
+        for (const [key, captures] of registrations) {
+          if (captures.size === 1) {
+            for (const capture of captures) record(key, capture());
+          }
+        }
+        flush();
+      }
+      pause();
+      navigation = { id: event.id, target: readEntry(event.restoredState) };
+    } else if (event instanceof NavigationEnd) {
+      if (library) {
+        finishReplacement();
+        return;
+      }
+      const entry = readEntry(readState());
+      const target = navigation?.id === event.id ? navigation.target : undefined;
+      const traversal = current?.trigger === 'popstate';
+      const sameEntry =
+        current?.extras.skipLocationChange ||
+        (traversal && entry && (target?.id === entry.id || browserTraversal?.entry === entry.id));
+      browserTraversal = undefined;
+      navigation = undefined;
+      activate(traversal, sameEntry ? entry : undefined, event.id);
+    } else if (event instanceof NavigationSkipped) {
+      if (
+        current?.trigger === 'popstate' &&
+        browserTraversal &&
+        event.code === NavigationSkippedCode.IgnoredSameUrlNavigation
+      ) {
+        const target = readEntry(current.extras.state);
+        if (target?.id !== browserTraversal.entry) return;
+        const entry = readEntry(readState());
+        const matches = entry?.id === browserTraversal.entry && entry?.id !== active?.entry;
+        activate(true, matches ? entry : undefined, event.id);
+      } else if (library) {
+        finishReplacement();
+      } else if (navigation?.id === event.id || browserTraversal) {
+        resume();
+      }
+      if (!library) {
+        browserTraversal = undefined;
+        navigation = undefined;
+      }
+    } else if (event instanceof NavigationCancel || event instanceof NavigationError) {
+      if (library) finishReplacement();
+      else if (navigation?.id === event.id || inFlight?.id === event.id) {
+        if (
+          event instanceof NavigationCancel &&
+          (event.code === NavigationCancellationCode.SupersededByNewNavigation ||
+            event.code === NavigationCancellationCode.Redirect)
+        )
+          return;
+        browserTraversal = undefined;
+        navigation = undefined;
+        resume();
+      }
+    }
+  });
+
+  function finishReplacement(): void {
+    fragmentReplacement = undefined;
+    flush();
+  }
+
+  function resume(): void {
+    const entry = readEntry(readState());
+    if (entry?.id === active?.entry) activate(false, entry);
+  }
+
+  destroy.onDestroy(() => {
+    pause();
+    browserEvents.unsubscribe();
+    routerEvents.unsubscribe();
+  });
+
+  return {
+    visit: visit.asReadonly(),
+    ensureEntry,
+    register(key: string, capture: () => MagicScrollPosition | null) {
+      const captures = registrations.get(key) ?? new Set();
+      // Use a distinct identity even if two callers supply the same callback.
+      const registration = () => capture();
+      captures.add(registration);
+      registrations.set(key, captures);
+      const id = untracked(visit)?.entry;
+      if (captures.size > 1 && id !== undefined) {
+        const snapshots = pending.get(id);
+        snapshots?.delete(key);
+        if (snapshots?.size === 0) pending.delete(id);
+      }
+      ensureEntry();
+      registrationRevision.update((revision) => revision + 1);
+      const unique = () => {
+        registrationRevision();
+        return captures.size === 1 && captures.has(registration);
+      };
+      return {
+        unique,
+        snapshot(current: HistoryPositionVisit): MagicScrollPosition | undefined {
+          if (
+            !unique() ||
+            visit() !== current ||
+            !current.traversal ||
+            current.entry === undefined
+          ) {
+            return undefined;
+          }
+          const entry = readEntry(readState());
+          if (entry?.id !== current.entry) return undefined;
+          const saved = Object.hasOwn(entry.positions, key) ? entry.positions[key] : undefined;
+          return pending.get(entry.id)?.get(key) ?? asPosition(saved);
+        },
+        record(value: MagicScrollPosition | null) {
+          if (unique()) record(key, value);
+        },
+        unregister() {
+          captures.delete(registration);
+          if (!captures.size) registrations.delete(key);
+          registrationRevision.update((revision) => revision + 1);
+        },
+      };
+    },
+  };
+}

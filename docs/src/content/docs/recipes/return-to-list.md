@@ -3,6 +3,8 @@ title: Return to a list
 description: Restore a list section after detail navigation or a reload.
 ---
 
+To resume _inside_ a long list section on Back or Forward rather than just at its fragment, see the [history reading position recipe](../history-reading-position/).
+
 ## Goal
 
 Open an item's detail page and return to the same list section, using either browser Back or an explicit link.

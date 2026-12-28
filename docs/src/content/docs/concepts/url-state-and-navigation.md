@@ -7,6 +7,14 @@ sidebar:
 
 The route fragment is the shared anchor identifier used by scroll tracking, explicit navigation and restoration. These operations use it at different times: scrolling records an anchor, `scrollTo()` requests movement, and a newly created region captures the fragment for initial restoration.
 
+## The history entry can remember more than the link
+
+By default, Back and Forward restore the public fragment, not the distance scrolled inside its section. With [`historyPosition`](../../api/interfaces/magicscrolloptions/#historyposition) enabled, the region records its public anchor and a signed pixel displacement in the current browser history entry. Two visits to the same URL can then resume at different places. Tracking is independent of the scroll-spy debounce and continues while publication is suspended, without adding entries or changing the URL.
+
+On browser traversal a valid saved position takes precedence over the fragment. The library waits for the target to render, uses the current header offset and clamps at physical scroll limits. If there is no usable snapshot or the target is confirmed unavailable, the region tries the normal fragment path once. User scroll intent or a newer scroll or navigation cancels the attempt without falling back. Neither path requests focus transfer. New visits, reloads and shared links continue to follow the fragment, and global scroll restoration settings are not changed.
+
+See the [history reading position recipe](../../recipes/history-reading-position/) to opt in and the [explicit reading position recipe](../../recipes/reading-position/) for application-driven layout changes.
+
 ## Scrolling records an anchor
 
 After scrolling settles, the region determines which section the user is currently reading based on an evaluated visible reading area and a hybrid evaluation model:

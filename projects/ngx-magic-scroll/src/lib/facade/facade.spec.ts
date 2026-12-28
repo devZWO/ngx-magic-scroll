@@ -1,11 +1,13 @@
 import { Component, Injector, signal, viewChild, viewChildren } from '@angular/core';
-import { DOCUMENT } from '@angular/common';
+import { DOCUMENT, Location } from '@angular/common';
 import { TestBed } from '@angular/core/testing';
 import {
   ActivatedRoute,
   DefaultUrlSerializer,
   NavigationCancel,
   NavigationEnd,
+  NavigationSkipped,
+  NavigationSkippedCode,
   NavigationStart,
   Router,
   type RouterEvent,
@@ -27,6 +29,7 @@ import {
 } from './magic-scroll-options';
 import { NO_SCROLL_SOURCE, readScrollSource, ScrollSource } from './scroll-source';
 import { ScrollService, type ScrollOptions } from '../navigation/scroll-service';
+import { HISTORY_POSITION_COORDINATOR } from '../navigation/history-position-coordinator';
 import { NearestAnchorProvider } from '../navigation/nearest-anchor.provider';
 import { createWaitForAnchorTask } from './wait-for-anchor';
 import {
@@ -108,6 +111,8 @@ afterEach(() => {
 it('merges provider defaults hierarchically and preserves explicit false, zero and empty overrides', () => {
   const defaults = TestBed.inject(MAGIC_SCROLL_OPTIONS);
   expect(defaults.behavior).toEqual({ restoration: 'instant', interaction: 'smooth' });
+  expect(defaults.historyPosition).toBe(false);
+  const historyPosition = { regionKey: 'parent', isAnchorAbsent: () => false };
   const root = Injector.create({ providers: [provideMagicScroll()], parent: Injector.NULL });
   expect(root.get(MAGIC_SCROLL_OPTIONS)).toEqual(defaults);
   const parent = Injector.create({
@@ -121,6 +126,7 @@ it('merges provider defaults hierarchically and preserves explicit false, zero a
         debounceTime: 1000,
         ignoreWhenInView: 'full',
         behavior: { restoration: 'auto', interaction: 'instant' },
+        historyPosition,
       }),
     ],
     parent: root,
@@ -134,6 +140,12 @@ it('merges provider defaults hierarchically and preserves explicit false, zero a
     anchorPrefixes: ['child-'],
     anchorSelection: 'all',
   });
+  expect(child.get(MAGIC_SCROLL_OPTIONS).historyPosition).toBe(historyPosition);
+  expect(
+    resolveMagicScrollOptions(child.get(MAGIC_SCROLL_OPTIONS), {
+      historyPosition: { regionKey: 'child' },
+    }).historyPosition,
+  ).toEqual({ regionKey: 'child' });
   expect(
     resolveMagicScrollOptions(child.get(MAGIC_SCROLL_OPTIONS), {
       anchorPrefixes: [''],
@@ -147,6 +159,7 @@ it('merges provider defaults hierarchically and preserves explicit false, zero a
       preserveOnResize: false,
       preserveOnLayoutChange: false,
       behavior: { restoration: 'smooth' },
+      historyPosition: false,
     }),
   ).toEqual({
     anchorPrefixes: [''],
@@ -161,6 +174,7 @@ it('merges provider defaults hierarchically and preserves explicit false, zero a
     preserveOnResize: false,
     preserveOnLayoutChange: false,
     behavior: { restoration: 'smooth', interaction: 'instant' },
+    historyPosition: false,
   });
 });
 
@@ -314,6 +328,7 @@ it('keeps public visibility by default and reflects bound IDs and visibility cha
 
 function setup(fragment: string | null = 'item-1', initialId?: number, initialOverflow = 'auto') {
   const routeFragment = new BehaviorSubject(fragment);
+  const browser = new Subject<Parameters<Parameters<Location['subscribe']>[0]>[0]>();
   const scroll = {
     scroll: vi.fn(() => true),
     revealElement: vi.fn(
@@ -363,6 +378,13 @@ function setup(fragment: string | null = 'item-1', initialId?: number, initialOv
       { provide: ScrollService, useValue: scroll },
       { provide: ActivatedRoute, useValue: { fragment: routeFragment, snapshot: { fragment } } },
       { provide: Router, useValue: router },
+      {
+        provide: Location,
+        useValue: { subscribe: (callback) => browser.subscribe(callback) } satisfies Pick<
+          Location,
+          'subscribe'
+        >,
+      },
     ],
   });
   const fixture = TestBed.createComponent(Host);
@@ -379,7 +401,7 @@ function setup(fragment: string | null = 'item-1', initialId?: number, initialOv
     fixture.detectChanges();
     TestBed.tick();
   };
-  return { fixture, host, container, region, render, scroll, routeFragment, router };
+  return { fixture, host, container, region, render, scroll, routeFragment, router, browser };
 }
 
 describe('capturePosition', () => {
@@ -601,10 +623,10 @@ describe('restorePosition', () => {
     setLayoutBox(target);
   }
 
-  function restoreFixture() {
+  function restoreFixture(fragment: string | null = null) {
     vi.useFakeTimers();
     prepareWaitObservers();
-    const env = setup(null);
+    const env = setup(fragment);
     env.host.source.set([]);
     env.host.options.set({
       anchorPrefixes: ['item-'],
@@ -624,6 +646,287 @@ describe('restorePosition', () => {
     await Promise.resolve();
     for (let index = 0; index < count; index++) vi.advanceTimersToNextFrame();
   };
+
+  describe('browser history position opt-in', () => {
+    const privateStateKey = '__ngx_magic_scroll_position';
+    const url = '/test?query=1#item-1';
+    const initial = { navigationId: 1, application: { custom: true } };
+
+    function historyFixture(optIn = true) {
+      history.replaceState(initial, '', url);
+      onTestFinished(() => history.replaceState(null, '', '/'));
+      const env = restoreFixture('item-1');
+      const { host, target, router, render, container, browser, scroll, region } = env;
+      const absent = signal(false);
+      const line = document.createElement('div');
+      line.id = 'history-test-header';
+      region.prepend(line);
+      let headerHeight = 0;
+      line.getBoundingClientRect = () => rect(0, headerHeight);
+      host.options.update((options) => ({
+        ...options,
+        debounceTime: 1200,
+        headerSelector: '#history-test-header',
+        preserveOnResize: false,
+        restoreOnDataChange: false,
+        ...(optIn && {
+          historyPosition: { regionKey: 'document', isAnchorAbsent: () => absent() },
+        }),
+      }));
+      render();
+      scroll.scroll.mockClear();
+      container.scrollTop = 180;
+      container.dispatchEvent(new Event('scroll'));
+      const release = host.scroll().suspendPublication();
+      const pop = (state: Record<string, unknown>, id = 3, skipped = true, before?: () => void) => {
+        history.replaceState(state, '', url);
+        browser.next({ pop: true, type: 'popstate', state, url });
+        router.setNavigation({ state }, 'popstate', id);
+        before?.();
+        if (skipped)
+          router.events.next(
+            new NavigationSkipped(id, url, '', NavigationSkippedCode.IgnoredSameUrlNavigation),
+          );
+        else {
+          router.events.next(
+            new NavigationStart(id, url, 'popstate', { ...state, navigationId: id }),
+          );
+          router.events.next(new NavigationEnd(id, url, url));
+        }
+        router.finishNavigation();
+        render();
+      };
+      const depart = (id: number) => {
+        router.setNavigation({}, 'imperative', id);
+        router.events.next(new NavigationStart(id, url, 'imperative'));
+        const source: Record<string, unknown> = history.state;
+        history.replaceState({ navigationId: id }, '', url);
+        router.events.next(new NavigationEnd(id, url, url));
+        router.finishNavigation();
+        render();
+        return source;
+      };
+      return {
+        ...env,
+        absent,
+        pop,
+        depart,
+        release,
+        setHeader: (height: number) => {
+          headerHeight = height;
+        },
+        hide: () => setLayoutBox(target, false),
+      };
+    }
+
+    it('does not create private state without opt-in', () => {
+      const { release } = historyFixture(false);
+      vi.advanceTimersByTime(600);
+      expect(history.state).toEqual(initial);
+      release();
+    });
+
+    it('uses fragment navigation for blank keys and missing snapshots', () => {
+      const { host, render, scroll, pop, release } = historyFixture();
+      pop({ navigationId: 9 });
+      expect(scroll.scroll).toHaveBeenCalledExactlyOnceWith(
+        'item-1',
+        expect.objectContaining({ behavior: 'instant' }),
+      );
+      host.options.set({ historyPosition: { regionKey: '   ' } });
+      render();
+      const state = { navigationId: 10 };
+      pop(state, 10);
+      expect(history.state).toEqual(state);
+      release();
+    });
+
+    it('keeps the existing fragment path when the coordinator is unavailable', () => {
+      TestBed.overrideProvider(HISTORY_POSITION_COORDINATOR, { useValue: null });
+      const { release } = historyFixture();
+      vi.advanceTimersByTime(600);
+      expect(history.state).toEqual(initial);
+      release();
+    });
+
+    it('does not start restoring after scroll intent during the pending traversal', async () => {
+      const { depart, pop, hide, container, region, render, target, scroll, release } =
+        historyFixture();
+      const entry = depart(2);
+      hide();
+      release();
+      pop(entry, 3, false, () => {
+        region.dispatchEvent(new Event('wheel', { bubbles: true }));
+        container.dispatchEvent(new Event('scroll'));
+        render();
+      });
+      setLayoutBox(target);
+      await frames();
+      expect(container.scrollTo).not.toHaveBeenCalled();
+      expect(scroll.scroll).not.toHaveBeenCalled();
+    });
+
+    it('rejects an outgoing fragment write after the browser switches entries, before the router starts', () => {
+      const { depart, pop, host, router, render, release } = historyFixture();
+      const entry = depart(2);
+      release();
+      pop(entry, 3, true, () => {
+        router.finishNavigation();
+        expect(host.scroll().scrollTo('item-2', { behavior: 'instant' })).toBe(true);
+        render();
+        expect(router.navigateByUrl).not.toHaveBeenCalled();
+        router.setNavigation({ state: entry }, 'popstate', 3);
+      });
+    });
+
+    it('cancels a smooth history restore when its region key becomes ambiguous', async () => {
+      const { depart, pop, hide, host, render, target, absent, container, scroll } =
+        historyFixture();
+      host.options.update((options) => ({ ...options, behavior: { restoration: 'smooth' } }));
+      render();
+      const entry = depart(2);
+      hide();
+      pop(entry);
+      const duplicate = TestBed.inject(HISTORY_POSITION_COORDINATOR)!.register(
+        'document',
+        () => null,
+      );
+      render();
+      duplicate.unregister();
+      setLayoutBox(target);
+      absent.set(true);
+      render();
+      await frames();
+      expect(container.scrollTo).not.toHaveBeenCalled();
+      expect(scroll.scroll).not.toHaveBeenCalled();
+    });
+
+    it('records before the spy debounce, independent of publication, and restores into the new layout', async () => {
+      const {
+        target,
+        scroll,
+        container,
+        region,
+        render,
+        router,
+        depart,
+        pop,
+        setHeader,
+        hide,
+        release,
+      } = historyFixture();
+      vi.advanceTimersByTime(400);
+      expect(history.state).toMatchObject({
+        ...initial,
+        [privateStateKey]: { positions: { document: { anchor: 'item-2', displacement: -30 } } },
+      });
+      expect(router.navigateByUrl).not.toHaveBeenCalled();
+      const entry = depart(2);
+      hide();
+      container.scrollTop = 0;
+      const button = document.createElement('button');
+      region.append(button);
+      button.focus();
+      pop(entry, 3, false);
+      await frames();
+      expect(container.scrollTo).not.toHaveBeenCalled();
+      expect(scroll.scroll).not.toHaveBeenCalled();
+      setHeader(25);
+      setLayoutBox(target);
+      for (const observer of Observer.instances) observer.callback();
+      render();
+      await frames();
+      expect(container.scrollTop).toBe(155);
+      expect(document.activeElement).toBe(button);
+      expect(router.navigateByUrl).not.toHaveBeenCalled();
+      release();
+    });
+
+    it('settles clamping without fragment fallback', async () => {
+      const { depart, pop, container, scroll, shift } = historyFixture();
+      const entry = depart(2);
+      shift(1000);
+      pop(entry);
+      await frames();
+      expect(container.scrollTop).toBe(400);
+      expect(scroll.scroll).not.toHaveBeenCalled();
+    });
+
+    it.each(['removed', 'hidden', 'ineligible'])(
+      'uses the fragment once for a confirmed %s target',
+      async (kind) => {
+        const { absent, depart, pop, target, scroll, render, hide, host } = historyFixture();
+        const entry = depart(2);
+        if (kind === 'removed') target.remove();
+        else hide();
+        pop(entry);
+        await frames();
+        expect(scroll.scroll).not.toHaveBeenCalled();
+        if (kind === 'ineligible')
+          host.options.update((options) => ({ ...options, anchorPrefixes: ['item-1'] }));
+        absent.set(true);
+        render();
+        await frames();
+        render();
+        expect(scroll.scroll).toHaveBeenCalledExactlyOnceWith(
+          'item-1',
+          expect.objectContaining({ behavior: 'instant' }),
+        );
+        render();
+        expect(scroll.scroll).toHaveBeenCalledOnce();
+      },
+    );
+
+    it.each(['gesture', 'explicit scroll', 'new visit', 'destroy', 'disable'] as const)(
+      'does not fall back or write a stale target after %s',
+      async (override) => {
+        const {
+          depart,
+          pop,
+          hide,
+          target,
+          absent,
+          region,
+          fixture,
+          host,
+          container,
+          scroll,
+          render,
+        } = historyFixture();
+        const entry = depart(2);
+        hide();
+        pop(entry);
+        switch (override) {
+          case 'gesture':
+            region.dispatchEvent(new Event('wheel', { bubbles: true }));
+            break;
+          case 'explicit scroll':
+            host.scroll().scrollTo('item-1', { behavior: 'instant' });
+            break;
+          case 'new visit':
+            depart(4);
+            break;
+          case 'destroy':
+            fixture.destroy();
+            break;
+          case 'disable':
+            host.options.set({ historyPosition: false });
+            render();
+            break;
+        }
+        scroll.scroll.mockClear();
+        const state: unknown = history.state;
+        absent.set(true);
+        setLayoutBox(target);
+        if (override !== 'destroy') render();
+        await frames();
+        vi.advanceTimersByTime(400);
+        expect(scroll.scroll).not.toHaveBeenCalled();
+        expect(container.scrollTo).not.toHaveBeenCalled();
+        expect(history.state).toEqual(state);
+      },
+    );
+  });
 
   function preservationFixture() {
     const env = restoreFixture();

@@ -56,6 +56,23 @@ export interface MagicScrollOptions {
    * Defaults to false (explicit opt-in).
    */
   preserveOnLayoutChange?: boolean;
+  /**
+   * Save anchor-relative reading positions for browser Back/Forward. Defaults to `false`.
+   * Use a stable, nonblank `regionKey` unique among simultaneously active regions. Duplicate keys
+   * are ambiguous and cannot capture or restore positions. Override the whole option, or use
+   * `false` locally to disable an inherited opt-in.
+   *
+   * `isAnchorAbsent` may read signals. Return `true` only when the specific anchor will not appear
+   * in this view; loading, errors and partial results should report `false`. A missing snapshot or
+   * confirmed unavailable target falls back to normal fragment scrolling. Cancellation does not.
+   * New visits, reloads and shared links still use the fragment; the displacement is not in the URL.
+   */
+  historyPosition?:
+    | false
+    | {
+        readonly regionKey: string;
+        readonly isAnchorAbsent?: (anchor: string) => boolean;
+      };
 }
 
 export interface ResolvedMagicScrollOptions {
@@ -71,6 +88,7 @@ export interface ResolvedMagicScrollOptions {
   restoreOnDataChange: boolean;
   preserveOnResize: boolean;
   preserveOnLayoutChange: boolean;
+  historyPosition: NonNullable<MagicScrollOptions['historyPosition']>;
 }
 
 const defaults: ResolvedMagicScrollOptions = {
@@ -86,6 +104,7 @@ const defaults: ResolvedMagicScrollOptions = {
   restoreOnDataChange: true,
   preserveOnResize: true,
   preserveOnLayoutChange: false,
+  historyPosition: false,
 };
 
 export function resolveMagicScrollOptions(
@@ -108,6 +127,7 @@ export function resolveMagicScrollOptions(
     restoreOnDataChange: options.restoreOnDataChange ?? parent.restoreOnDataChange,
     preserveOnResize: options.preserveOnResize ?? parent.preserveOnResize,
     preserveOnLayoutChange: options.preserveOnLayoutChange ?? parent.preserveOnLayoutChange,
+    historyPosition: options.historyPosition ?? parent.historyPosition,
   };
 }
 

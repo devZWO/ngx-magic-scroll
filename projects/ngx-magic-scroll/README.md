@@ -128,6 +128,16 @@ scroll offset is clamped. The library neither stores snapshots nor tracks exact 
 Use this only if the installed package exposes both methods; `scrollTo()` does not restore the
 captured distance. See the [layout-switch recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/reading-position/).
 
+## Reading position on Back and Forward
+
+When the installed `MagicScrollOptions` exposes `historyPosition`, opt in for the region via
+`[scrollOptions]="{ historyPosition: { regionKey: 'portfolio-document' } }"`. Default: `false`.
+The key must identify the logical region and be unique among simultaneously active regions. Each
+history entry can resume its own position without putting the offset in the URL or moving focus.
+New navigations, reloads and shared links still follow the fragment. An optional `isAnchorAbsent`
+callback confirms when a waiting target will not appear; if so, the library tries the normal fragment
+path once. See the [history reading position recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/history-reading-position/).
+
 ## Supported data sources
 
 `scrollSource` accepts signals (including computed, writable, input and model signals), Angular `resource`/`rxResource`, a signal containing a resource, and plain input values. For signal forms, pass the field's value signal, such as `form().value`; no Angular Forms dependency is needed.
