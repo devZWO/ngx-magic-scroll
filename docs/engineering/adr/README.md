@@ -1,10 +1,24 @@
 # Architecture decision records
 
-**Working draft. No records have been accepted.** This index maps decisions worth investigating. The numbers are stable discussion references, independent of order or priority. Only linked records have an ADR status. The remaining rows are research notes.
+**The selection criteria are agreed. No individual ADR has been accepted.** This index maps decisions worth investigating. The numbers are stable discussion references, independent of order or priority. Only linked records have an ADR status. The remaining rows are research notes.
 
 The [principles](../design-principles.md) guide choices. An ADR explains why a durable choice is worth its costs. The [behavior matrices](../navigation-behavior.md) locate interactions and supporting tests. Keep detailed behavior in the applicable requirements and public contracts. Where sources conflict, identify the discrepancy for review.
 
+## When to write an architecture decision record
+
+Write an ADR when an architectural choice meets at least one of these criteria.
+
+- It changes a fundamental boundary or assigns responsibility to a different owner.
+- It affects several otherwise independent features.
+- Reversing it would be costly or pose a substantial compatibility risk.
+- It resolves a significant trade-off that future contributors need to understand.
+- It changes one of the seven [binding design boundaries](../design-principles.md#how-to-apply-the-principles).
+
+Use the [template](template.md) to explain one decision, its alternatives and consequences. Individual methods, pixel tolerances, routine browser workarounds and small refactorings usually belong in the contract, tests or code. Apply the criteria to the underlying decision even when the change itself is small.
+
 ## Candidate decisions
+
+Review 0001–0008 individually against these criteria before writing or accepting a record. Defer 0009 until the requirements for #27 and #29 are clear.
 
 The alternatives and costs below are retrospective assessments unless a linked source explicitly discusses them. Issue links identify problems and scope. A closed issue alone does not establish approval of an ADR.
 
@@ -22,8 +36,6 @@ The alternatives and costs below are retrospective assessments unless a linked s
 **Reserved topic 0009 · Reading progress and explicit return selection.** [#27] and [#29] have independent scopes. Compare the public fragment, measured progress and an explicitly chosen return target for the same visit. Include identical URLs across visits, failed departure and interrupted restoration. Keep explicit capture and restore usable independently of automatic storage. No storage, activation or precedence decision is recorded here. DST-10 through DST-12 are proposals.
 
 ## Proposed recording practice
-
-Use the [template](template.md) for a choice that a future change could plausibly undo at significant cost or across several capabilities. Keep one record per decision. Individual methods, pixel tolerances, browser workarounds and internal extractions ordinarily belong in the contract, tests or code. For example, [#42] warrants a decision only if it changes ownership or another architectural boundary.
 
 - **Status** tracks review. Start with `Proposed`. Record explicit acceptance and its date before using `Accepted`. Use `Rejected` for a declined proposal worth retaining, `Deprecated` for a retired direction and `Superseded` for replacement by another accepted record.
 - **Provenance** tracks reasoning. `Contemporaneous` means the reasons were recorded at the time, `Reconstructed` means they were inferred later, and `Mixed` requires labeling which is which. Acceptance today does not backdate the rationale.
