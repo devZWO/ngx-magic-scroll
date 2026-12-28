@@ -1,57 +1,25 @@
-# Workflow Checklist
+# Public feature checklist
 
-Step-by-step checklist for implementing GitHub feature tickets in `ngx-magic-scroll`.
+Use this for ticket scope, implementation evidence and release review. For a new or improved public feature, deliver the following together even if the request mentions only code. For fixes and internal changes, document the actual impact and skip unrelated edits. An accurate existing page may stay unchanged when you can identify the passage that already covers the behavior.
 
----
+## Make the feature observable
 
-## Phase 1: Ingestion & Conflict Analysis
+- [ ] Extend a matching example in `projects/demo/src/app/`. For options, check `scroll-options.ts` and `param-help.data.ts`. For new examples, check `examples.ts` and `app.routes.ts`. Give users a starting state, instructions, visible expected outcome and a reset or retry. Show the default and changed behavior plus a meaningful failure or boundary case. Use the same public imports a consumer would use.
+- [ ] Add Playwright coverage in `projects/demo/e2e` for the real interaction. Assert observable state such as geometry, active element, fragment or history after settling. Avoid fixed sleeps. Verify keyboard operation, focus, accessible names, feedback and contrast. Verify WCAG AA and run AXE on the affected states separately. Record the tool and results.
+- [ ] Test the public contract and regressions with typed Vitest fixtures. Keep 100% statements, branches, functions and lines. Do not mask gaps with ignored paths, new exclusions or reduced thresholds.
 
-- [ ] **Issue ID Extracted**: Identify the target `#id` from user instructions or URL.
-- [ ] **Issue Description Fetched**: Run `curl -s "https://api.github.com/repos/devZWO/ngx-magic-scroll/issues/<ID>"` to retrieve title, body, and labels.
-- [ ] **Proposal Isolation Verified**: Confirmed that no files in the local `proposal/` directory are inspected or used as specifications.
-- [ ] **Feature Scope Confirmed**: Verified that the issue describes a product feature/behavior and is NOT a CI/DevOps or infrastructure ticket.
-- [ ] **Conflict Analysis**:
-  - [ ] Checked compatibility with Signal-based state architecture.
-  - [ ] Checked compatibility with router fragment navigation and scroll restoration queues.
-  - [ ] Checked compatibility with user-interaction cancellation mechanics.
-  - [ ] Checked active-anchor containment and scroll-spy boundary logic.
-  - [ ] Verified that public API in `projects/ngx-magic-scroll/src/public-api.ts` remains backwards compatible or changes are intended.
+## Keep the developer experience consistent
 
----
+- [ ] Document affected public symbols in TSDoc, including defaults, limits, side effects, errors and examples. Reuse an existing `@category` where possible. Check TypeDoc output and navigation in `docs/astro.config.mjs`. Preserve existing links. The sidebar also groups by symbol kind. Verify the actual generated method fragments.
+- [ ] Update the relevant concept and practical recipe under `docs/src/content/docs/`. Link the concept, recipe, API and live demo. Explain migrations where needed. Record implementation invariants and test strategy for maintainers in `docs/src/content/docs/maintainers.md` or the relevant developer guide.
+- [ ] Update the root `README.md` for discovery, `projects/ngx-magic-scroll/README.md` for installed-package usage and root `CHANGELOG.md` under `## Unreleased` (create the section if missing). Keep links usable from each destination.
 
-## Phase 2: Interactive Demo Application
+## Enable correct AI-assisted integration
 
-- [ ] **Options & Data Registered**: Updated `projects/demo/src/app/data/scroll-options.ts` and `param-help.data.ts` if new settings/parameters were added.
-- [ ] **Interactive Controls Added**: Added UI controls (toggles, sliders, select dropdowns) in the demo options sidebar.
-- [ ] **Visual Feedback**: Demonstrated behavior dynamically (e.g. via section cards, active-zone overlays, or dedicated examples in `examples.ts`).
-- [ ] **Angular 22 Compliance**: Used standalone components, signals, class/style bindings, and native control flow (`@if`, `@for`).
-- [ ] **Accessibility (A11y)**: Verified WCAG AA contrast, keyboard navigability, and appropriate ARIA attributes.
+- [ ] Update `docs/src/content/docs/ai/usage.md` with when to use the feature, when to choose an alternative, a minimal checked example importing from `@devzwo/ngx-magic-scroll`, limitations and a common mistake. Verify the installed declarations and peer range. Give the first supported version when verified. Mark new unpublished work as unreleased. For uncertain historical availability, require a declaration check. Give a safe alternative for older installs. Avoid private imports and invented fallbacks.
+- [ ] Mark complete examples with a unique `<!-- recipe-check: feature-name.ts -->` immediately before a `ts` fence. Each Markdown recipe, migration and AI guide needs at least one complete example. Use a distinct filename per block. Keep context-only snippets unmarked. Confirm the new example is actually included by `scripts/check-recipes.mjs`.
+- [ ] Update `docs/src/pages/llms.txt.ts` with task guidance and direct links to the relevant recipe and public API symbol. Verify the built `docs/dist/llms.txt`, follow changed links to generated Markdown and inspect the packaged `dist/ngx-magic-scroll/ai/usage.md` and offline recipe links. Check that the example works using only the installed package and the documented peers. Fix sources or generators, never patch build outputs or generated API pages by hand.
 
----
+## Evidence
 
-## Phase 3: Test-Driven Development (TDD) & 100% Coverage
-
-- [ ] **Unit Tests Written First**: Created or updated `*.spec.ts` files in Vitest before/during implementation.
-- [ ] **Edge Cases Covered**: Tested rapid scrolling, missing DOM elements, undefined dimensions, and dynamic layout shifts.
-- [ ] **SSR Safe**: Ensured zero un-guarded `window` or `document` access (using `typeof window === 'undefined'` or `document.defaultView`).
-- [ ] **Strict Typing**: No `any` or `as any` casts; all mocks and test doubles are strongly typed.
-- [ ] **Coverage Verified**: Executed `pnpm run test:ci` and confirmed 100% statement, branch, function, and line coverage.
-
----
-
-## Phase 4: Inline Comments & Mermaid Documentation
-
-- [ ] **Inline Algorithm Comments**: Documented complex math, coordinate transformations, boundary comparisons, and debounced/queued restoration logic inline.
-- [ ] **Mermaid Visualizations**: Created or updated Mermaid diagrams (`flowchart TD`, `sequenceDiagram`, `graph`) in `docs/src/content/docs/` to illustrate flow mechanics.
-- [ ] **Documentation Pages**: Updated guides, API tables, and README files.
-
----
-
-## Phase 5: Verification Pipeline & Quality Gates
-
-- [ ] **Linting Passed**: `pnpm run lint` completes with zero errors or warnings.
-- [ ] **Format Checked**: `pnpm run format:check` passes cleanly.
-- [ ] **CI Tests Passed**: `pnpm run test:ci` passes with 100% coverage.
-- [ ] **Recipes Verified**: `pnpm run recipes:check` validates library recipes and typings.
-- [ ] **Complete Build Succeeded**: `pnpm run build` compiles `ngx-magic-scroll`, `demo`, and `docs` without errors.
-- [ ] **Conventional Commit Formatted**: Prepared clear, imperative commit message following Conventional Commits (e.g. `feat: preserve reading position on layout shift (#12)`).
+Use Node 24, the pinned pnpm version and `pnpm install --frozen-lockfile`. Install browser engines with `pnpm e2e:install` if needed. Run `pnpm run format:check` and `pnpm run release:check`. The latter runs lint, Vitest with coverage, builds, recipe compilation, Chromium/Firefox/WebKit and package validation. Report coverage by metric, browser results and separate accessibility checks. Flag unavailable checks explicitly.

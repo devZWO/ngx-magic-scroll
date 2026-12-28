@@ -1,0 +1,3 @@
+interface:
+  display_name: 'Prepare Release'
+  short_description: 'Assess SemVer and validate the library release candidate'
