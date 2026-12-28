@@ -1,11 +1,9 @@
 # ADR-XXXX · Short decision title
 
 - Status — Proposed
-- Rationale provenance — Choose Contemporaneous, Reconstructed or Mixed
-- Original decision date — Unknown unless supported by evidence
-- Recorded on — YYYY-MM-DD
-- Accepted on — Leave unset until explicitly accepted
 - Related principles — DP identifiers
+
+<!-- For an existing decision under review, replace Proposed with Reconstructed. Only after explicit project owner confirmation, use Accepted and add a Date field with the confirmation date (YYYY-MM-DD). Remove this authoring note from the record. -->
 
 ## Context
 
@@ -13,11 +11,11 @@ Describe the recurring problem, a concrete failure and the constraints that make
 
 ## Decision
 
-State the proposed or accepted choice. Name the responsible party and the property that should survive an implementation change.
+State the choice. Name the responsible party and the property that should survive an implementation change.
 
 ## Alternatives and evidence
 
-Identify historically discussed options and link the evidence for each. Label alternatives evaluated during reconstruction separately. Explain the cost of each alternative. Code demonstrates implementation, tests identify checks, and historical discussions can establish motivation.
+Explain the costs of plausible alternatives and cite the evidence. During reconstruction, identify any later analysis for review. After acceptance, retain the technical reasoning and cite sources for any historical claims. Code demonstrates implementation, tests identify checks, and historical discussions can establish motivation.
 
 ## Consequences
 
@@ -29,4 +27,4 @@ Name what remains with the application, a different decision or future work. Dis
 
 ## Related material
 
-Link applicable requirements, matrix IDs, public documentation and tests. Include reciprocal links for a replacement decision. Omit unused fields or sections. See the [index](README.md) for the proposed lifecycle.
+Link applicable requirements, matrix IDs, public documentation and tests. Include reciprocal links for a replacement decision. Omit unused fields or sections. See the [index](README.md) for the review and acceptance rules.

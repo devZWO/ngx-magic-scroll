@@ -1,6 +1,6 @@
 # Architecture decision records
 
-**The selection criteria are agreed. No individual ADR has been accepted.** This index maps decisions worth investigating. The numbers are stable discussion references, independent of order or priority. Only linked records have an ADR status. The remaining rows are research notes.
+**The selection criteria and review process are agreed. No individual ADR has been accepted.** This index maps decisions worth investigating. The numbers are stable discussion references, independent of order or priority. Only linked records have an ADR status. The remaining rows are research notes.
 
 The [principles](../design-principles.md) guide choices. An ADR explains why a durable choice is worth its costs. The [behavior matrices](../navigation-behavior.md) locate interactions and supporting tests. Keep detailed behavior in the applicable requirements and public contracts. Where sources conflict, identify the discrepancy for review.
 
@@ -26,7 +26,7 @@ The alternatives and costs below are retrospective assessments unless a linked s
 | --- | --- | --- | --- |
 | 0001 | Separate observing, publishing, navigating and restoring. Treating every fragment change as an instruction risks a feedback loop. | Correcting reflow preserves an existing context. The meaning of a public classifier remains open in [#45]. | [#17], [#31], [#34] · DP-03, DP-11 · EFF-07, EFF-08, INT-14 |
 | 0002 | Distinguish precise local positioning from public content identity. Excluding local fields loses precision. Publishing them makes links depend on temporary UI. | Publication policy grants no access rights. Focus and storage have separate owners. | [#41], [#47] · DP-04, DP-05 · DST-07, DST-08, DST-09 |
-| [0003](0003-anchor-relative-reading-positions.md) | **Proposed.** Combine public identity with signed displacement so reflow can preserve progress inside long sections. | Representation leaves persistence, return selection and fallback open. | [#5], [#7], [#21], [#48], [PR #52] · DP-02, DP-13 · EFF-05, EFF-06, DST-03 |
+| [0003](0003-anchor-relative-reading-positions.md) | **Reconstructed.** Combine public identity with signed displacement so reflow can preserve progress inside long sections. | Representation leaves persistence, return selection and fallback open. | [#5], [#7], [#21], [#48], [PR #52] · DP-02, DP-13 · EFF-05, EFF-06, DST-03 |
 | 0004 | Separate technical readiness from application policy. A missing element cannot distinguish delayed rendering, filtering and deletion. | The application owns data, permissions, visibility and domain fallback. Preparation in [#28] remains a proposal. | [#26], [#46] · DP-05, DP-08 · EFF-03, DST-13 |
 | 0005 | Limit how long each request can act. A global latest-wins rule could cancel unrelated work, while queued callbacks can outlive an otherwise correct cancellation. | The principle leaves the choice of signals, revisions and tokens to implementation. | [#2], [#35], [#38], [#46] · DP-01, DP-12 · INT-05, INT-10, INT-18 |
 | 0006 | Coordinate movement and focus independently. A visible control may need focus without movement, and reading progress can be restored without focus transfer. | Existing anchor focus and the separate recipient proposed in [#49] need distinct treatment. | [#6], [#26] · DP-10 · EFF-01, EFF-02, INT-04 |
@@ -35,10 +35,14 @@ The alternatives and costs below are retrospective assessments unless a linked s
 
 **Reserved topic 0009 · Reading progress and explicit return selection.** [#27] and [#29] have independent scopes. Compare the public fragment, measured progress and an explicitly chosen return target for the same visit. Include identical URLs across visits, failed departure and interrupted restoration. Keep explicit capture and restore usable independently of automatic storage. No storage, activation or precedence decision is recorded here. DST-10 through DST-12 are proposals.
 
-## Proposed recording practice
+## ADR review and acceptance
 
-- **Status** tracks review. Start with `Proposed`. Record explicit acceptance and its date before using `Accepted`. Use `Rejected` for a declined proposal worth retaining, `Deprecated` for a retired direction and `Superseded` for replacement by another accepted record.
-- **Provenance** tracks reasoning. `Contemporaneous` means the reasons were recorded at the time, `Reconstructed` means they were inferred later, and `Mixed` requires labeling which is which. Acceptance today does not backdate the rationale.
+Agents may draft a new decision as `Proposed` or reconstruct an existing decision as `Reconstructed`. Both await review. While reconstructing a decision, cite the available evidence and distinguish later analysis from documented discussions. Do not infer past intent from code or a closed issue alone.
+
+Only the project owner can explicitly accept an individual ADR. On confirmation, replace the draft status with `Accepted` and set `Date` to the confirmation date. Keep the decision, trade-offs and relevant sources. Remove temporary review labels and any unsupported claims about which alternatives were considered at the time. The commit history preserves the draft.
+
+Use `Rejected` for a declined decision worth retaining, `Deprecated` for a retired decision and `Superseded` when a new accepted record replaces it.
+
 - **History** stays readable. Correct links or factual errors in place. Date clarifications, preserve the original choice and link a material replacement in both directions. Update the index with a status change.
 - **Review** starts with the relevant rows. Identify the existing boundary, whether a change preserves it and which evidence supports that assessment. Avoid turning a candidate or a retrospective comparison into a requirement.
 

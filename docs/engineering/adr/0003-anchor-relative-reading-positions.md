@@ -1,12 +1,9 @@
 # ADR-0003 · Represent reading positions with a public anchor and signed displacement
 
-- Status — Proposed
-- Rationale provenance — Mixed
-- Original decision date — Unknown
-- Recorded on — 2026-12-28
+- Status — Reconstructed
 - Related principles — DP-02, DP-04, DP-13, DP-14
 
-This draft reconstructs the rationale behind existing behavior for review. The proposed status concerns this record. The capture and restore operations already exist in [PR #52](https://github.com/devZWO/ngx-magic-scroll/pull/52).
+This record awaits explicit project owner confirmation. The capture and restore operations already exist in [PR #52](https://github.com/devZWO/ngx-magic-scroll/pull/52).
 
 ## Context
 
@@ -14,7 +11,7 @@ A reader is partway through a long section when the application changes from a g
 
 [Issue #5](https://github.com/devZWO/ngx-magic-scroll/issues/5) describes the long-section problem during automatic layout correction. [Issue #48](https://github.com/devZWO/ngx-magic-scroll/issues/48) extends that reasoning to explicit layout switches before a debounced fragment update has caught up.
 
-## Proposed decision
+## Decision under review
 
 Retain a portable reading position composed of a public content identity and a signed distance in CSS pixels. Measure the selected public anchor's top relative to the current reading line. When the measured target is local, resolve its eligible public ancestor and measure that ancestor. Pairing the ancestor's ID with the field's geometry would shift the destination on restore.
 
@@ -32,7 +29,7 @@ The application can preserve location across a layout change without a Router tr
 
 ## Scope and non-decisions
 
-This proposal leaves storage, visit identity and automatic replay to [#27](https://github.com/devZWO/ngx-magic-scroll/issues/27). Explicit return selection belongs to [#29](https://github.com/devZWO/ngx-magic-scroll/issues/29). The snapshot grants no permission to fetch data, change filters, choose a fallback or transfer focus.
+This decision leaves storage, visit identity and automatic replay to [#27](https://github.com/devZWO/ngx-magic-scroll/issues/27). Explicit return selection belongs to [#29](https://github.com/devZWO/ngx-magic-scroll/issues/29). The snapshot grants no permission to fetch data, change filters, choose a fallback or transfer focus.
 
 ## Related material
 
