@@ -1,0 +1,43 @@
+# Navigation design principles
+
+**Working draft for review.** These principles guide design choices. They do not change the public API or certify current behavior. Use the [navigation guide](../src/content/docs/concepts/url-state-and-navigation.md), [position guide](../src/content/docs/concepts/position-preservation.md) and public TSDoc to check the contract. Cite tests separately as evidence. Surface any disagreement before changing behavior.
+
+The IDs are stable references. Their numbers carry no priority.
+
+## User control and reading context
+
+- **DP-01 · Respect the latest relevant user intent.** A reader who takes over scrolling can invalidate an earlier destination. Input in an unrelated region need not interrupt it. Specify which actions matter to the operation.
+- **DP-02 · Preserve reading context.** Keep the valid content identity first, then its signed distance from the current reading line. Approximate that distance within physical limits. Two cards can share a top edge and still be different destinations.
+- **DP-03 · Distinguish operations by cause.** Identify what initiated the work. Measuring a position, publishing a fragment, following a link, restoring a visit and compensating for reflow serve different purposes. The same fragment can occur in each.
+- **DP-10 · Preserve accessible interaction.** Respect keyboard control, meaningful focus and reduced motion throughout an operation, including interruption. A change of scroll position alone gives no reason to transfer focus. When focus is requested, recheck the recipient before applying it.
+- **DP-11 · Observation alone cannot initiate navigation.** A measured or published anchor conveys information. Opening content, preparing a target, moving focus or scrolling requires a separate instruction or previously enabled policy. Prevent a publication from feeding back into a new command.
+
+## Ownership and limits
+
+- **DP-04 · Separate public and local identity.** Share public content destinations. Keep local controls scoped to their UI and reading progress scoped to its visit. A local field may be reached without putting its ID into a link or saved reading position.
+- **DP-05 · Leave domain decisions to the application.** The application chooses content identity, data access, permissions, filters, visibility and domain fallbacks. The library measures and coordinates movement. A missing DOM node alone cannot distinguish loading, filtering and deletion.
+- **DP-06 · Define permitted effects.** Account for immediate writes, queued work and effects caused indirectly by browser or Router events. Distinguish movement caused by an operation from later independent user movement.
+- **DP-07 · Scope work to its region.** Associate targets, measurements, pending work and cancellation with a logical region. Recheck the physical scroll container after layout changes. Coordinate shared resources such as the URL, history entry and document focus explicitly.
+- **DP-12 · Limit the lifetime of each request.** Before applying a delayed result, check the request, owner, context and target requirements for that phase. Cancellation, replacement or teardown ends the old request's ability to act. It may release its own resources and report its outcome. It cannot trigger a fallback or cancel newer work.
+
+## Evolution and reliability
+
+- **DP-08 · Keep the public API small and usable.** Demonstrate the need and try existing public operations first. If safe integration requires reading private state, consider exposing the smallest stable capability that removes that dependency.
+- **DP-09 · Preserve existing defaults.** Assess compatibility through observable behavior as well as types. Make new ownership of focus, persistence or restoration opt-in. Document deliberate changes to existing guarantees and their migration path.
+- **DP-13 · Make corrections converge.** Stop when the target is reached within the operation's tolerance or the browser cannot move further. Avoid feedback loops and repeated work without progress. An abortable wait for a relevant event can remain pending without actively retrying.
+- **DP-14 · Give each decision one owner.** Reuse the same rules for resolving targets, measuring displacement and deciding whether work is current. Higher-level features compose those capabilities. Keep distinct responsibilities independently testable.
+
+## Resolve a conflict
+
+1. **Check eligibility.** Identify the owner, region, request lifetime and allowed effects. Exclude any action that violates application ownership, public identity or accessibility. Priority cannot grant a missing permission.
+2. **Resolve competing work.** Compare only actions that compete for the same effect in the same context. Respect relevant interruption or cancellation first. Among still-valid requests, prefer deliberate navigation over restoration, and restoration over automatic correction of an older reading position. A newer visit can invalidate the entire earlier request. Observation can continue in parallel.
+3. **Choose the destination separately.** A fresh link identifies a public target. Reflow preserves the current reading context. For history traversal, first identify the visit and the applicable return policy. URL equality alone cannot select a visit.
+4. **Check the outcome after delayed events.** Exercise the conflict through the public API. Assert both the intended result and the absence of forbidden effects after queued tasks, scroll events and pending publication have settled.
+
+### Review examples
+
+- **A target appears after interruption (DP-01, DP-12).** An interrupted restoration to B must leave the reader at C when B renders. A separate readiness wait can still report readiness if its own cancellation policy allows it. That result cannot revive the old navigation.
+- **Two cards share a row (DP-02, DP-13).** After restoring the second card, capture again. Check its identity and fresh signed displacement. At a fractional scroll limit, check that correction stops. See the [grid scenarios](../../projects/demo/e2e/responsive-grid.spec.ts) and [facade tests](../../projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts).
+- **Publication follows movement (DP-06, DP-11).** After explicit position restoration, verify that delayed events from that movement leave the URL and history untouched. Then scroll independently and verify normal publication can resume.
+
+When proposing an exception, name the affected IDs, the consumer impact, the competing guarantee and a test that would expose a regression. Record the decision explicitly before changing a contract. Preserve existing IDs when refining the wording.
