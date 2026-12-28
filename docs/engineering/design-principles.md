@@ -1,8 +1,15 @@
 # Navigation design principles
 
-**Working draft for review.** These principles guide design choices. They do not change the public API or certify current behavior. Use the [navigation guide](../src/content/docs/concepts/url-state-and-navigation.md), [position guide](../src/content/docs/concepts/position-preservation.md) and public TSDoc to check the contract. Cite tests separately as evidence. Surface any disagreement before changing behavior.
+**Design review.** The distinction between boundaries and goals is agreed. The priority order for competing actions remains a proposal. They do not change the public API or certify current behavior. Use the [navigation guide](../src/content/docs/concepts/url-state-and-navigation.md), [position guide](../src/content/docs/concepts/position-preservation.md) and public TSDoc to check the contract. Cite tests separately as evidence. Surface any disagreement before changing behavior.
+
+## How to apply the principles
 
 The IDs are stable references. Their numbers carry no priority.
+
+- **Binding boundaries** (DP-04, DP-05, DP-06, DP-07, DP-10, DP-11, DP-12) determine whether an action is allowed. Check all seven before comparing alternatives. Neither a higher priority nor a feature-specific exception can override a boundary. Changing one requires an explicit architecture decision and an updated specification wherever the contract changes.
+- **Design goals** (DP-01, DP-02, DP-03, DP-08, DP-09, DP-13, DP-14) apply to every design. When goals compete, explain the trade-off among permitted actions. Existing public guarantees still apply.
+
+For example, the policy for which gestures interrupt a pending restoration can depend on context (DP-01). Once the restoration is cancelled, the request loses permission to move or focus anything, even if its target appears later (DP-12).
 
 ## User control and reading context
 
@@ -30,7 +37,7 @@ The IDs are stable references. Their numbers carry no priority.
 ## Resolve a conflict
 
 1. **Check eligibility.** Identify the owner, region, request lifetime and allowed effects. Exclude any action that violates application ownership, public identity or accessibility. Priority cannot grant a missing permission.
-2. **Resolve competing work.** Compare only actions that compete for the same effect in the same context. Respect relevant interruption or cancellation first. Among still-valid requests, prefer deliberate navigation over restoration, and restoration over automatic correction of an older reading position. A newer visit can invalidate the entire earlier request. Observation can continue in parallel.
+2. **Resolve competing work (proposed order).** Compare only actions that compete for the same effect in the same context. Respect relevant interruption or cancellation first. Among still-valid requests, prefer deliberate navigation over restoration, and restoration over automatic correction of an older reading position. A newer visit can invalidate the entire earlier request. Observation can continue in parallel.
 3. **Choose the destination separately.** A fresh link identifies a public target. Reflow preserves the current reading context. For history traversal, first identify the visit and the applicable return policy. URL equality alone cannot select a visit.
 4. **Check the outcome after delayed events.** Exercise the conflict through the public API. Assert both the intended result and the absence of forbidden effects after queued tasks, scroll events and pending publication have settled.
 
@@ -40,4 +47,4 @@ The IDs are stable references. Their numbers carry no priority.
 - **Two cards share a row (DP-02, DP-13).** After restoring the second card, capture again. Check its identity and fresh signed displacement. At a fractional scroll limit, check that correction stops. See the [grid scenarios](../../projects/demo/e2e/responsive-grid.spec.ts) and [facade tests](../../projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts).
 - **Publication follows movement (DP-06, DP-11).** After explicit position restoration, verify that delayed events from that movement leave the URL and history untouched. Then scroll independently and verify normal publication can resume.
 
-When proposing an exception, name the affected IDs, the consumer impact, the competing guarantee and a test that would expose a regression. Record the decision explicitly before changing a contract. Preserve existing IDs when refining the wording.
+For a trade-off between goals, record the affected IDs, the consumer impact, the competing goal and a test that would expose a regression. If no option respects all boundaries, revisit the design or propose a change to the boundary through the architecture decision process. Preserve existing IDs when refining the wording.
