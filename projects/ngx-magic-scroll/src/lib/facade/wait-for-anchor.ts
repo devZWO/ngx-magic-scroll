@@ -50,7 +50,11 @@ const ANCHOR_ATTRIBUTES = [
 ];
 const VISIBILITY_ATTRIBUTES = ['style', 'class', 'hidden', 'open'];
 
-function hasVisibleLayoutBox(element: HTMLElement, host: HTMLElement, document: Document): boolean {
+export function hasVisibleLayoutBox(
+  element: HTMLElement,
+  host: HTMLElement,
+  document: Document,
+): boolean {
   const view = document.defaultView;
   if (!view || !element.isConnected || element.closest('[magicScroll]') !== host) return false;
 

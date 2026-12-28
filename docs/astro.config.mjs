@@ -63,6 +63,7 @@ export default defineConfig({
               items: [
                 { slug: 'recipes/sticky-master-detail' },
                 { slug: 'recipes/responsive-grid' },
+                { slug: 'recipes/reading-position' },
                 { slug: 'recipes/material-drawer' },
                 { slug: 'recipes/paginated-lists' },
               ],
@@ -91,6 +92,14 @@ export default defineConfig({
                 { slug: 'api/interfaces/magicscrolloptions' },
                 { slug: 'api/type-aliases/magicscrolltooptions' },
                 { slug: 'api/type-aliases/magicscrollwaitforanchoroptions' },
+                { slug: 'api/interfaces/magicscrollrestorepositionoptions' },
+              ],
+            },
+            {
+              label: 'Reading positions',
+              items: [
+                { slug: 'api/interfaces/magicscrollposition' },
+                { slug: 'api/type-aliases/magicscrollrestorepositionresult' },
               ],
             },
             {

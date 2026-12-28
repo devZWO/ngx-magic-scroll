@@ -16,6 +16,7 @@ import { onTestFinished } from 'vitest';
 import {
   MagicScrollDirective,
   ScrollAnchorDirective,
+  type MagicScrollPosition,
   type ScrollAnchorVisibility,
 } from 'ngx-magic-scroll';
 import {
@@ -380,6 +381,903 @@ function setup(fragment: string | null = 'item-1', initialId?: number, initialOv
   };
   return { fixture, host, container, region, render, scroll, routeFragment, router };
 }
+
+describe('capturePosition', () => {
+  function captureRow() {
+    const env = setup(null);
+    const first = env.region.querySelector<HTMLElement>('#item-1')!;
+    const second = env.region.querySelector<HTMLElement>('#item-2')!;
+    first.getBoundingClientRect = () => new DOMRect(0, 100, 100, 80);
+    second.getBoundingClientRect = () => new DOMRect(110, 100, 100, 80);
+    setLayoutBox(first);
+    setLayoutBox(second);
+    return { ...env, second, directive: env.host.scroll() };
+  }
+
+  it('keeps a deliberately selected second card and reads its fresh fractional displacement', () => {
+    const { directive, second, container, region, scroll, router } = captureRow();
+    const focus = document.createElement('button');
+    region.append(focus);
+    focus.focus();
+    expect(directive.capturePosition()).toEqual({ anchor: 'item-1', displacement: 0 });
+    expect(directive.scrollTo('item-2', { behavior: 'instant' })).toBe(true);
+    const status = directive.restorationStatus();
+    const top = container.scrollTop;
+    scroll.scroll.mockClear();
+    router.navigateByUrl.mockClear();
+
+    let y = 100.75;
+    second.getBoundingClientRect = () => new DOMRect(110, y, 100, 80);
+    expect(directive.capturePosition()).toEqual({ anchor: 'item-2', displacement: 0.75 });
+    y = 99.25;
+    expect(directive.capturePosition()).toEqual({ anchor: 'item-2', displacement: -0.75 });
+    expect(document.activeElement).toBe(focus);
+    expect(container.scrollTop).toBe(top);
+    expect(directive.liveAnchor()).toBe('item-2');
+    expect(directive.restorationStatus()).toBe(status);
+    expect(scroll.scroll).not.toHaveBeenCalled();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+  });
+
+  it.each(['shifted', 'removed', 'hidden', 'not overlapping'] as const)(
+    'falls back to geometry without releasing a %s destination during capture',
+    (change) => {
+      const { directive, second, region } = captureRow();
+      const originalRect = second.getBoundingClientRect;
+      expect(directive.scrollTo('item-2', { behavior: 'instant' })).toBe(true);
+      switch (change) {
+        case 'shifted':
+          second.getBoundingClientRect = () => new DOMRect(110, 103, 100, 80);
+          break;
+        case 'removed':
+          second.remove();
+          break;
+        case 'hidden':
+          second.style.visibility = 'hidden';
+          break;
+        case 'not overlapping':
+          second.getBoundingClientRect = () => new DOMRect(110, 100, 100, 0);
+          break;
+      }
+      expect(directive.capturePosition()).toEqual({ anchor: 'item-1', displacement: 0 });
+      expect(directive.liveAnchor()).toBe('item-2');
+
+      if (change === 'removed') region.append(second);
+      second.style.visibility = '';
+      second.getBoundingClientRect = originalRect;
+      expect(directive.capturePosition()).toEqual({ anchor: 'item-2', displacement: 0 });
+    },
+  );
+
+  it('does not establish a hold for an unsettled smooth destination during capture', () => {
+    const { directive, second } = captureRow();
+    const originalRect = second.getBoundingClientRect;
+    second.getBoundingClientRect = () => new DOMRect(110, 1500, 100, 80);
+    expect(directive.scrollTo('item-2', { behavior: 'smooth' })).toBe(true);
+    second.getBoundingClientRect = originalRect;
+
+    expect(directive.capturePosition()).toEqual({ anchor: 'item-1', displacement: 0 });
+    expect(directive.capturePosition()).toEqual({ anchor: 'item-1', displacement: 0 });
+    expect(directive.liveAnchor()).toBe('item-2');
+  });
+
+  it.each([-12.75, 0, 4.25])('captures a fresh, signed displacement of %s CSS pixels', (delta) => {
+    const { host, container, region, scroll, router } = setup();
+    const directive = host.scroll();
+    const previous = directive.liveAnchor();
+    const previousStatus = directive.restorationStatus();
+    Object.defineProperty(container, 'clientTop', { value: 5 });
+    region.querySelector<HTMLElement>('#item-1')!.getBoundingClientRect = () => rect(-500);
+    region.querySelector<HTMLElement>('#item-2')!.getBoundingClientRect = () => rect(105 + delta);
+    setLayoutBox(region.querySelector<HTMLElement>('#item-2')!);
+    scroll.scroll.mockClear();
+
+    expect(JSON.stringify(directive.capturePosition())).toBe(
+      JSON.stringify({ anchor: 'item-2', displacement: delta }),
+    );
+    expect(directive.liveAnchor()).toBe(previous);
+    expect(directive.restorationStatus()).toBe(previousStatus);
+    expect(scroll.scroll).not.toHaveBeenCalled();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+  });
+
+  it.each(['no layout box', 'CSS-hidden'] as const)(
+    'skips the nearest anchor with %s before choosing a measurable candidate',
+    (kind) => {
+      const { host, region } = setup(null);
+      const first = region.querySelector<HTMLElement>('#item-1')!;
+      const second = region.querySelector<HTMLElement>('#item-2')!;
+      setLayoutBox(first, kind !== 'no layout box');
+      if (kind === 'CSS-hidden') first.style.visibility = 'hidden';
+      setLayoutBox(second);
+
+      expect(host.scroll().capturePosition()).toEqual({ anchor: 'item-2', displacement: 100 });
+      setLayoutBox(second, false);
+      expect(host.scroll().capturePosition()).toBeNull();
+    },
+  );
+
+  it('uses one synchronous header measurement with the configured gap for both reads', () => {
+    const { host, region, render } = setup(null);
+    const header = document.createElement('div');
+    header.id = 'capture-header';
+    let height = 0;
+    const measureHeader = vi.fn(() => rect(0, height));
+    header.getBoundingClientRect = measureHeader;
+    region.append(header);
+    host.options.set({
+      anchorPrefixes: ['item-'],
+      headerSelector: '#capture-header',
+      headerOffset: 6.5,
+    });
+    const first = region.querySelector<HTMLElement>('#item-1')!;
+    const second = region.querySelector<HTMLElement>('#item-2')!;
+    first.getBoundingClientRect = () => rect(110, 110);
+    second.getBoundingClientRect = () => rect(170.25, 500);
+    setLayoutBox(first);
+    setLayoutBox(second);
+    render();
+    expect(host.scroll().capturePosition()).toEqual({ anchor: 'item-1', displacement: 3.5 });
+
+    height = 75;
+    measureHeader.mockClear();
+    expect(host.scroll().capturePosition()).toEqual({ anchor: 'item-2', displacement: -11.25 });
+    expect(measureHeader).toHaveBeenCalledOnce();
+  });
+
+  it('measures the public ancestor rather than the geometrically active local target', () => {
+    const { host, region, render } = setup(null);
+    host.showLocal.set(true);
+    render();
+    const local = region.querySelector<HTMLElement>('#note')!;
+    local.getBoundingClientRect = () => rect(110);
+    setLayoutBox(local);
+    const ancestor = region.querySelector<HTMLElement>('#item-1')!;
+    ancestor.getBoundingClientRect = () => rect(50, 650);
+    setLayoutBox(ancestor);
+    setLayoutBox(region.querySelector<HTMLElement>('#item-2')!);
+    expect(host.scroll().capturePosition()).toEqual({ anchor: 'item-1', displacement: -50 });
+    setLayoutBox(ancestor, false);
+    expect(host.scroll().capturePosition()).toBeNull();
+    region.prepend(local);
+    expect(host.scroll().capturePosition()).toBeNull();
+  });
+
+  it('returns null without eligible anchors, finite geometry or a browser view', () => {
+    const { host, region, render } = setup(null);
+    const directive = host.scroll();
+    const originalView = document.defaultView;
+    Object.defineProperty(document, 'defaultView', { value: null, configurable: true });
+    try {
+      expect(directive.capturePosition()).toBeNull();
+    } finally {
+      Object.defineProperty(document, 'defaultView', { value: originalView, configurable: true });
+    }
+    const target = region.querySelector<HTMLElement>('#item-1')!;
+    setLayoutBox(target);
+    target.getBoundingClientRect = () => rect(100);
+    region.replaceChildren(target);
+    const header = document.createElement('div');
+    header.id = 'capture-test-header';
+    header.getBoundingClientRect = () => rect(0, 0);
+    region.append(header);
+    host.options.set({ headerSelector: '#capture-test-header' });
+    render();
+    header.getBoundingClientRect = () => rect(0, Infinity);
+    expect(directive.capturePosition()).toBeNull();
+    host.options.set({ headerSelector: '#unrendered-header' });
+    render();
+    expect(directive.capturePosition()).toEqual({ anchor: 'item-1', displacement: 0 });
+    host.options.set({ anchorPrefixes: [''], headerOffset: 0 });
+    render();
+    target.id = '#invalid-snapshot-id';
+    expect(directive.capturePosition()).toBeNull();
+    target.id = 'item-1';
+    setLayoutBox(target, false);
+    expect(directive.capturePosition()).toBeNull();
+    region.replaceChildren();
+    expect(directive.capturePosition()).toBeNull();
+  });
+});
+
+describe('restorePosition', () => {
+  function configurePort(
+    container: HTMLElement,
+    target: HTMLElement,
+    layout: () => number,
+    top = 50,
+  ) {
+    Object.defineProperties(container, {
+      clientTop: { configurable: true, value: 4 },
+      clientHeight: { configurable: true, value: 200 },
+      scrollHeight: { configurable: true, value: 600 },
+    });
+    container.scrollTop = top;
+    container.scrollTo = vi.fn((options: ScrollToOptions) => {
+      container.scrollTop = options.top ?? container.scrollTop;
+    }) as typeof container.scrollTo;
+    target.getBoundingClientRect = () =>
+      rect(container.getBoundingClientRect().top + 4 + layout() - container.scrollTop, 100);
+    setLayoutBox(target);
+  }
+
+  function restoreFixture() {
+    vi.useFakeTimers();
+    prepareWaitObservers();
+    const env = setup(null);
+    env.host.source.set([]);
+    env.host.options.set({
+      anchorPrefixes: ['item-'],
+      debounceTime: 10,
+      preserveOnLayoutChange: false,
+    });
+    env.render();
+    const geometry = TestBed.runInInjectionContext(() => new ScrollService());
+    Object.assign(env.scroll, { measureAlignment: geometry.measureAlignment.bind(geometry) });
+    const target = env.region.querySelector<HTMLElement>('#item-2')!;
+    let layout = 150;
+    configurePort(env.container, target, () => layout);
+    return { ...env, target, shift: (amount: number) => (layout += amount) };
+  }
+
+  const frames = async (count = 5) => {
+    await Promise.resolve();
+    for (let index = 0; index < count; index++) vi.advanceTimersToNextFrame();
+  };
+
+  function preservationFixture() {
+    const env = restoreFixture();
+    const { host, region, container, render, scroll } = env;
+    host.options.update((options) => ({ ...options, restoreOnDataChange: true }));
+    render();
+    const rectAt = (top: number) => rect(104 + top - container.scrollTop, 80);
+    const first = region.querySelector<HTMLElement>('#item-1')!;
+    let firstTop = 54;
+    first.getBoundingClientRect = () => rectAt(firstTop);
+    setLayoutBox(first);
+    const next = region.querySelector<HTMLElement>('#other')!;
+    let nextTop = 174.25;
+    next.getBoundingClientRect = () => rectAt(nextTop);
+    setLayoutBox(next);
+    const directive = host.scroll();
+    container.dispatchEvent(new Event('scroll'));
+    expect(directive.liveAnchor()).toBe('item-1');
+    scroll.scroll.mockClear();
+    return {
+      ...env,
+      directive,
+      first,
+      next,
+      shiftFirst: (amount: number) => (firstTop += amount),
+      shiftNext: (amount: number) => (nextTop += amount),
+    };
+  }
+
+  it.each(['abort', 'target loss', 'supersession'] as const)(
+    'rebases preservation after %s following actual movement',
+    async (outcome) => {
+      const { host, directive, target, container, render, router, scroll, shift, shiftNext } =
+        preservationFixture();
+      const controller = new AbortController();
+      const focus = document.createElement('button');
+      container.append(focus);
+      focus.focus();
+      const done = directive.restorePosition({ anchor: target.id, displacement: 0 }, controller);
+      await frames(1);
+      expect(container.scrollTop).toBe(150);
+      // The viewport has moved, but the restore has not settled. A reflow takes the old
+      // destination out of the reading area if it survives the interruption.
+      shift(300);
+      if (outcome === 'abort') {
+        controller.abort();
+      } else if (outcome === 'target loss') {
+        target.remove();
+        await frames(1);
+      } else {
+        const laterController = new AbortController();
+        const later = directive.restorePosition(
+          { anchor: 'item-missing', displacement: 0 },
+          laterController,
+        );
+        await frames();
+        expect(container.scrollTop).toBe(150);
+        laterController.abort();
+        await expect(later).resolves.toEqual({ status: 'cancelled' });
+      }
+      await expect(done).resolves.toEqual({
+        status: outcome === 'target loss' ? 'unavailable' : 'cancelled',
+      });
+      expect(directive.liveAnchor()).toBe('other');
+      expect(container.scrollTop).toBe(150);
+      expect(container.scrollTo).toHaveBeenCalledOnce();
+      expect(scroll.scroll).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(focus);
+      container.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(10);
+      render();
+      expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+      shiftNext(25);
+      scroll.scroll.mockImplementationOnce(() => {
+        container.scrollTop += 25;
+        return true;
+      });
+      window.dispatchEvent(new Event('resize'));
+      await frames();
+      expect(scroll.scroll).toHaveBeenLastCalledWith(
+        'other',
+        expect.objectContaining({ displacement: 24.25 }),
+      );
+      scroll.scroll.mockClear();
+      shiftNext(20);
+      host.source.set(['later data']);
+      render();
+      expect(scroll.scroll).toHaveBeenCalledWith(
+        'other',
+        expect.objectContaining({ displacement: 24.25 }),
+      );
+      expect(router.navigateByUrl).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps the previous baseline when an attempted restore scroll does not move', async () => {
+    const { directive, container, target, scroll, shiftFirst } = preservationFixture();
+    vi.mocked(container.scrollTo).mockImplementation(() => undefined);
+    const controller = new AbortController();
+    const done = directive.restorePosition({ anchor: target.id, displacement: 0 }, controller);
+    await frames(1);
+    expect(container.scrollTo).toHaveBeenCalledOnce();
+    expect(container.scrollTop).toBe(50);
+    shiftFirst(25);
+    controller.abort();
+    await expect(done).resolves.toEqual({ status: 'cancelled' });
+    expect(directive.liveAnchor()).toBe('item-1');
+
+    window.dispatchEvent(new Event('resize'));
+    await frames();
+    expect(scroll.scroll).toHaveBeenCalledWith(
+      'item-1',
+      expect.objectContaining({ displacement: 4 }),
+    );
+  });
+
+  it.each(['no layout boxes', 'non-finite displacement'])(
+    'invalidates the previous baseline after movement with %s',
+    async (geometry) => {
+      const { directive, target, first, next, container, scroll } = preservationFixture();
+      const controller = new AbortController();
+      const done = directive.restorePosition({ anchor: target.id, displacement: 0 }, controller);
+      await frames(1);
+      expect(container.scrollTop).toBe(150);
+      if (geometry === 'no layout boxes') {
+        setLayoutBox(first, false);
+        setLayoutBox(next, false);
+        setLayoutBox(target, false);
+      } else {
+        Object.defineProperty(container, 'clientTop', { configurable: true, value: Infinity });
+      }
+      controller.abort();
+      await expect(done).resolves.toEqual({ status: 'cancelled' });
+      expect(directive.liveAnchor()).toBeNull();
+
+      window.dispatchEvent(new Event('resize'));
+      await frames();
+      expect(scroll.scroll).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not let a queued passive refresh replace a newer smooth destination', async () => {
+    const { host, directive, container, region, router, render } = preservationFixture();
+    host.options.update((options) => ({ ...options, restoreOnDataChange: false }));
+    render();
+    router.setNavigation({}, 'imperative', 1);
+    router.url = '/test?query=2';
+    router.events.next(new NavigationEnd(1, router.url, router.url));
+    router.finishNavigation();
+    render();
+    const refresh = MutationObserverStub.instances.find((observer) =>
+      observer.observe.mock.calls.some(([element]) => element === region),
+    );
+    expect(refresh).toBeDefined();
+    const restored = directive.restorePosition(
+      { anchor: 'item-2', displacement: 0 },
+      new AbortController(),
+    );
+    await frames();
+    await expect(restored).resolves.toEqual({ status: 'completed' });
+    expect(directive.scrollTo('item-1', { behavior: 'smooth' })).toBe(true);
+    expect(container.scrollTop).toBe(150);
+
+    refresh!.trigger();
+    expect(directive.liveAnchor()).toBe('item-1');
+  });
+
+  it('recovers after a restored anchor is removed without publishing until independent scrolling', async () => {
+    const { host, directive, target, container, router, scroll, render, shiftNext } =
+      preservationFixture();
+    const focus = document.createElement('button');
+    container.append(focus);
+    focus.focus();
+    const done = directive.restorePosition(
+      { anchor: target.id, displacement: 0 },
+      new AbortController(),
+    );
+    await frames();
+    await expect(done).resolves.toEqual({ status: 'completed' });
+    expect(directive.liveAnchor()).toBe('item-2');
+    expect(container.scrollTop).toBe(150);
+
+    target.remove();
+    host.source.set(['after removal']);
+    render();
+    expect(directive.liveAnchor()).toBe('other');
+    expect(container.scrollTop).toBe(150);
+    expect(document.activeElement).toBe(focus);
+    expect(container.scrollTo).toHaveBeenCalledOnce();
+    expect(scroll.scroll).not.toHaveBeenCalled();
+    container.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(10);
+    render();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+    shiftNext(30);
+    scroll.scroll.mockImplementationOnce(() => {
+      container.scrollTop += 30;
+      return true;
+    });
+    window.dispatchEvent(new Event('resize'));
+    await frames();
+    expect(scroll.scroll).toHaveBeenCalledOnce();
+    expect(scroll.scroll).toHaveBeenCalledWith(
+      'other',
+      expect.objectContaining({ displacement: 24.25 }),
+    );
+    expect(container.scrollTop).toBe(180);
+    container.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(10);
+    render();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+    container.scrollTop = 54;
+    container.dispatchEvent(new Event('scroll'));
+    expect(directive.liveAnchor()).toBe('item-1');
+    vi.advanceTimersByTime(9);
+    render();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    render();
+    expect(router.navigateByUrl).toHaveBeenCalledOnce();
+    expect(router.createUrlTree).toHaveBeenCalledWith(
+      [],
+      expect.objectContaining({ fragment: 'item-1' }),
+    );
+  });
+
+  it('repeatedly captures a restored second card rather than the row leader', async () => {
+    const { host, target, region, container, router, shift } = restoreFixture();
+    const directive = host.scroll();
+    const first = region.querySelector<HTMLElement>('#item-1')!;
+    first.getBoundingClientRect = () =>
+      new DOMRect(-100, target.getBoundingClientRect().top, 100, 100);
+    setLayoutBox(first);
+    expect(directive.capturePosition()?.anchor).toBe('item-1');
+    const done = directive.restorePosition(
+      { anchor: 'item-2', displacement: -8 },
+      { signal: new AbortController().signal },
+    );
+    await frames();
+    await expect(done).resolves.toEqual({ status: 'completed' });
+    const status = directive.restorationStatus();
+    const top = container.scrollTop;
+
+    expect(directive.capturePosition()).toEqual({ anchor: 'item-2', displacement: -8 });
+    shift(0.5);
+    expect(directive.capturePosition()).toEqual({ anchor: 'item-2', displacement: -7.5 });
+    window.dispatchEvent(new Event('resize'));
+    await frames();
+    expect(container.scrollTop).toBe(top);
+    expect(directive.liveAnchor()).toBe('item-2');
+    expect(directive.restorationStatus()).toBe(status);
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+  });
+
+  it.each([-15.25, 0, 12.5])(
+    'round-trips %s CSS pixels after a layout and offset change',
+    async (displacement) => {
+      const { host, container, target, region, render, shift, router, scroll } = restoreFixture();
+      const directive = host.scroll();
+      region.querySelector<HTMLElement>('#item-1')!.getBoundingClientRect = () => rect(-1000);
+      container.scrollTop = 150 - displacement;
+      const focus = document.createElement('button');
+      region.append(focus);
+      focus.focus();
+      const before = directive.restorationStatus();
+      const snapshot = JSON.parse(
+        JSON.stringify(directive.capturePosition()),
+      ) as MagicScrollPosition;
+      expect(snapshot).toEqual({ anchor: 'item-2', displacement });
+      shift(60);
+      const done = directive.restorePosition(snapshot, { signal: new AbortController().signal });
+      await frames(1);
+      container.dispatchEvent(new Event('scroll'));
+      shift(20);
+      host.options.update((options) => ({ ...options, headerOffset: 17 }));
+      render();
+      window.dispatchEvent(new Event('resize'));
+      await frames();
+      await expect(done).resolves.toEqual({ status: 'completed' });
+      expect(target.getBoundingClientRect().top - 121).toBeCloseTo(displacement);
+      expect(document.activeElement).toBe(focus);
+      expect(directive.restorationStatus()).toBe(before);
+      expect(directive.liveAnchor()).toBe('item-2');
+      expect(scroll.scroll).not.toHaveBeenCalled();
+      container.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(50);
+      render();
+      expect(router.navigateByUrl).not.toHaveBeenCalled();
+      container.scrollTop += 20;
+      container.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(50);
+      render();
+      expect(router.navigateByUrl).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('resumes live tracking and debounced publication on the first scroll after rebinding', async () => {
+    const { host, region, container, target, render, router } = restoreFixture();
+    const directive = host.scroll();
+    const done = directive.restorePosition(
+      { anchor: 'item-2', displacement: 0 },
+      { signal: new AbortController().signal },
+    );
+    await frames();
+    await expect(done).resolves.toEqual({ status: 'completed' });
+    const restoredTop = container.scrollTop;
+
+    window.dispatchEvent(new Event('resize'));
+    await frames();
+    container.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(10);
+    render();
+    expect(directive.liveAnchor()).toBe('item-2');
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+    host.overflow.set('visible');
+    host.options.update((options) => ({ ...options, preserveOnResize: false }));
+    render();
+    window.dispatchEvent(new Event('resize'));
+    const root = document.documentElement;
+    region.querySelector<HTMLElement>('#item-1')!.getBoundingClientRect = () =>
+      rect(150 - root.scrollTop);
+    target.getBoundingClientRect = () => rect(1100 - root.scrollTop);
+    root.scrollTop = 150;
+    container.dispatchEvent(new Event('scroll'));
+    expect(directive.liveAnchor()).toBe('item-2');
+    document.dispatchEvent(new Event('scroll'));
+    expect(container.scrollTop).toBe(restoredTop);
+    expect(directive.liveAnchor()).toBe('item-1');
+    vi.advanceTimersByTime(9);
+    render();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    render();
+    expect(router.navigateByUrl).toHaveBeenCalledOnce();
+    expect(router.createUrlTree).toHaveBeenCalledWith(
+      [],
+      expect.objectContaining({ fragment: 'item-1' }),
+    );
+  });
+
+  it.each(['explicit', 'fallback', 'replacement', 'different event target'] as const)(
+    'tracks document notifications with %s',
+    async (context) => {
+      const { host, target, render, router } = restoreFixture();
+      host.overflow.set('visible');
+      host.options.update((options) => ({ ...options, preserveOnResize: false }));
+      render();
+      const root = document.documentElement;
+      const scrollingElement = context === 'fallback' ? root : document.body;
+      let documentScroller = context === 'fallback' ? null : scrollingElement;
+      const previous = Object.getOwnPropertyDescriptor(document, 'scrollingElement');
+      Object.defineProperty(document, 'scrollingElement', {
+        configurable: true,
+        get: () => documentScroller,
+      });
+      onTestFinished(() => {
+        if (previous) Object.defineProperty(document, 'scrollingElement', previous);
+        else Reflect.deleteProperty(document, 'scrollingElement');
+        scrollingElement.scrollTop = 0;
+        scrollingElement.scrollLeft = 0;
+      });
+      Object.defineProperty(root, 'clientHeight', { configurable: true, value: 200 });
+      if (typeof scrollingElement.scrollTo === 'function') {
+        vi.spyOn(scrollingElement, 'scrollTo').mockImplementation(
+          (options: number | ScrollToOptions, y?: number) => {
+            const top = typeof options === 'number' ? y : options.top;
+            scrollingElement.scrollTop = top ?? scrollingElement.scrollTop;
+          },
+        );
+      }
+      target.getBoundingClientRect = () => rect(150 - scrollingElement.scrollTop);
+      setLayoutBox(target);
+      const done = host
+        .scroll()
+        .restorePosition(
+          { anchor: 'item-2', displacement: 0 },
+          { signal: new AbortController().signal },
+        );
+      await frames();
+      await expect(done).resolves.toEqual({ status: 'completed' });
+      expect(scrollingElement.scrollTop).toBe(150);
+
+      document.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(10);
+      render();
+      expect(router.navigateByUrl).not.toHaveBeenCalled();
+      if (context === 'replacement') {
+        documentScroller = root;
+        root.scrollTop = 10;
+      } else if (context !== 'different event target') {
+        scrollingElement.scrollLeft += 10;
+      }
+      if (context === 'different event target') {
+        scrollingElement.dispatchEvent(new Event('scroll', { bubbles: true }));
+      } else {
+        document.dispatchEvent(new Event('scroll'));
+      }
+      vi.advanceTimersByTime(10);
+      render();
+      expect(router.navigateByUrl).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([
+    [1000, 0],
+    [-1000, 400],
+  ])('clamps displacement %s at %s', async (displacement, limit) => {
+    const { host, container } = restoreFixture();
+    const done = host
+      .scroll()
+      .restorePosition(
+        { anchor: 'item-2', displacement },
+        { signal: new AbortController().signal },
+      );
+    await frames();
+    await expect(done).resolves.toEqual({ status: 'clamped' });
+    expect(container.scrollTop).toBe(limit);
+  });
+
+  it('settles as clamped when the physical limit is 399.25 instead of 400', async () => {
+    const { directive, container, router, render, shift } = preservationFixture();
+    shift(250);
+    const move = vi.fn((options?: ScrollToOptions | number) => {
+      if (typeof options !== 'object' || options.top === undefined) {
+        throw new Error('Expected a scrollTo options object with a top coordinate');
+      }
+      container.scrollTop = Math.min(options.top, 399.25);
+    });
+    container.scrollTo = move;
+    const requestFrame = vi.spyOn(window, 'requestAnimationFrame');
+    const settled = vi.fn();
+    const done = directive.restorePosition(
+      { anchor: 'item-2', displacement: -1000 },
+      new AbortController(),
+    );
+    void done.then(settled);
+
+    await frames(2);
+    expect(container.scrollTop).toBe(399.25);
+    expect(settled).not.toHaveBeenCalled();
+    await frames(1);
+    await Promise.resolve();
+    expect(settled).toHaveBeenCalledExactlyOnceWith({ status: 'clamped' });
+    expect(directive.capturePosition()).toEqual({ anchor: 'item-2', displacement: 0.75 });
+    expect(move).toHaveBeenCalledExactlyOnceWith({ top: 400, behavior: 'instant' });
+    requestFrame.mockClear();
+    await frames(10);
+    expect(requestFrame).not.toHaveBeenCalled();
+
+    container.dispatchEvent(new Event('scroll'));
+    vi.advanceTimersByTime(10);
+    render();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+
+    container.scrollTop = 54;
+    container.dispatchEvent(new Event('scroll'));
+    expect(directive.liveAnchor()).toBe('item-1');
+    vi.advanceTimersByTime(10);
+    render();
+    expect(router.navigateByUrl).toHaveBeenCalledOnce();
+    expect(router.createUrlTree).toHaveBeenCalledWith(
+      [],
+      expect.objectContaining({ fragment: 'item-1' }),
+    );
+  });
+
+  it('does not displace a waiting restore with invalid snapshots or pre-aborted calls', async () => {
+    const { host, target, container } = restoreFixture();
+    const directive = host.scroll();
+    const controller = new AbortController();
+    const done = directive.restorePosition({ anchor: 'item-later', displacement: 0 }, controller);
+    for (const input of [
+      null,
+      2,
+      {},
+      { anchor: 3 },
+      { anchor: '' },
+      { anchor: '#x' },
+      { anchor: 'x' },
+      ...[NaN, Infinity, '2', null].map((displacement) => ({ anchor: 'x', displacement })),
+    ]) {
+      await expect(
+        directive.restorePosition(input as MagicScrollPosition, controller),
+      ).resolves.toEqual({ status: 'unavailable' });
+    }
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(
+      directive.restorePosition({ anchor: 'item-2', displacement: 0 }, aborted),
+    ).resolves.toEqual({ status: 'cancelled' });
+    await frames();
+    expect(container.scrollTo).not.toHaveBeenCalled();
+    target.id = 'item-later';
+    MutationObserverStub.instances.at(-1)!.trigger();
+    await frames();
+    await expect(done).resolves.toEqual({ status: 'completed' });
+  });
+
+  it('rejects owned local and excluded targets, including ones that appear while waiting', async () => {
+    const { host, region, target, container, render } = restoreFixture();
+    host.showLocal.set(true);
+    render();
+    const controller = new AbortController();
+    for (const anchor of ['note', 'excluded']) {
+      await expect(
+        host.scroll().restorePosition({ anchor, displacement: 0 }, controller),
+      ).resolves.toEqual({ status: 'unavailable' });
+    }
+    const later = host
+      .scroll()
+      .restorePosition({ anchor: 'item-later', displacement: 0 }, controller);
+    target.id = 'item-later';
+    target.setAttribute('data-scroll-anchor-visibility', 'local');
+    MutationObserverStub.instances.at(-1)!.trigger();
+    await expect(later).resolves.toEqual({ status: 'unavailable' });
+    expect(container.scrollTo).not.toHaveBeenCalled();
+    expect(region.querySelector('#note')).not.toBeNull();
+  });
+
+  it('uses each region’s own target even when IDs coincide and leaves independent waits intact', async () => {
+    const { host, target, container, render } = restoreFixture();
+    host.showSecondRegion.set(true);
+    render();
+    const [first, second] = host.scrolls();
+    const secondPort = document.querySelectorAll<HTMLElement>('[magicScroll]')[1];
+    secondPort.style.overflowY = 'auto';
+    configurePort(secondPort, secondPort.querySelector<HTMLElement>('#item-2')!, () => 210);
+    const controller = new AbortController();
+    setLayoutBox(target, false);
+    const wait = first.waitForAnchor('item-2', controller);
+    const firstRestore = first.restorePosition({ anchor: 'item-2', displacement: 5 }, controller);
+    const secondRestore = second.restorePosition(
+      { anchor: 'item-2', displacement: 10 },
+      controller,
+    );
+    await frames();
+    expect(container.scrollTo).not.toHaveBeenCalled();
+    await expect(secondRestore).resolves.toEqual({ status: 'completed' });
+    setLayoutBox(target);
+    MutationObserverStub.instances.forEach((observer) => observer.trigger());
+    await frames();
+    await expect(wait).resolves.toEqual({ status: 'ready' });
+    await expect(firstRestore).resolves.toEqual({ status: 'completed' });
+    expect([container.scrollTop, secondPort.scrollTop]).toEqual([145, 200]);
+  });
+
+  it.each(['wait', 'smooth', 'correction'] as const)(
+    'abort during %s prevents any late movement or publication',
+    async (phase) => {
+      const { host, target, container, render, router } = restoreFixture();
+      const controller = new AbortController();
+      const directive = host.scroll();
+      const before = directive.liveAnchor();
+      const focused = document.activeElement;
+      const done = directive.restorePosition(
+        { anchor: phase === 'wait' ? 'item-late' : target.id, displacement: 0 },
+        { signal: controller.signal, behavior: phase === 'smooth' ? 'smooth' : 'instant' },
+      );
+      await frames(phase === 'smooth' ? 3 : 1);
+      const calls = vi.mocked(container.scrollTo).mock.calls.length;
+      expect(calls > 0).toBe(phase !== 'wait');
+      controller.abort();
+      expect(directive.liveAnchor()).toBe(phase === 'wait' ? before : 'item-2');
+      target.id = 'item-late';
+      render();
+      MutationObserverStub.instances.forEach((observer) => observer.trigger());
+      if (phase !== 'wait') container.dispatchEvent(new Event('scroll'));
+      window.dispatchEvent(new Event('resize'));
+      await frames(30);
+      render();
+      expect(container.scrollTo).toHaveBeenCalledTimes(calls);
+      await expect(done).resolves.toEqual({ status: 'cancelled' });
+      expect(directive.liveAnchor()).toBe(phase === 'wait' ? before : 'item-late');
+      expect(router.navigateByUrl).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(focused);
+    },
+  );
+
+  it('ends without a fallback when the target is replaced after the first movement', async () => {
+    const { host, target, container } = restoreFixture();
+    const done = host
+      .scroll()
+      .restorePosition({ anchor: target.id, displacement: 0 }, new AbortController());
+    await frames(1);
+    target.replaceWith(target.cloneNode());
+    await frames();
+    await expect(done).resolves.toEqual({ status: 'unavailable' });
+    expect(container.scrollTo).toHaveBeenCalledOnce();
+  });
+
+  it('respects reduced motion and lets a later route win without changing its lifecycle', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    const { host, container, router, render, scroll } = restoreFixture();
+    const directive = host.scroll();
+    const controller = new AbortController();
+    const first = directive.restorePosition(
+      { anchor: 'item-2', displacement: 12 },
+      { signal: controller.signal, behavior: 'smooth' },
+    );
+    await frames(1);
+    expect(container.scrollTop).toBe(138);
+    router.setNavigation({}, 'imperative', 2);
+    const url = '/test#item-1';
+    router.events.next(new NavigationStart(2, url));
+    router.events.next(new NavigationEnd(2, url, url));
+    render();
+    await frames();
+    await expect(first).resolves.toEqual({ status: 'cancelled' });
+    expect(scroll.scroll).toHaveBeenCalledWith('item-1', expect.anything());
+    expect(directive.restorationStatus()).toMatchObject({
+      state: 'restored',
+      destination: 'item-1',
+    });
+    expect(container.scrollTo).toHaveBeenCalledOnce();
+  });
+
+  it('lets the latest request win and cancels on a regional gesture or destruction', async () => {
+    const { host, region, fixture, container } = restoreFixture();
+    const directive = host.scroll();
+    const controller = new AbortController();
+    const restore = () =>
+      directive.restorePosition({ anchor: 'item-later', displacement: 0 }, controller);
+    const first = restore();
+    const second = restore();
+    await expect(first).resolves.toEqual({ status: 'cancelled' });
+    region.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 10 }));
+    await expect(second).resolves.toEqual({ status: 'cancelled' });
+    const third = restore();
+    fixture.destroy();
+    await expect(third).resolves.toEqual({ status: 'cancelled' });
+    await expect(restore()).resolves.toEqual({ status: 'cancelled' });
+    expect(container.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it('routes data readiness and layout signals to the pending restore and cancels it for a reset', async () => {
+    const { host, render, container, scroll } = restoreFixture();
+    host.options.update((options) => ({ ...options, restoreOnDataChange: true }));
+    render();
+    const done = host
+      .scroll()
+      .restorePosition({ anchor: 'item-late', displacement: 0 }, new AbortController());
+    host.source.set(['new']);
+    render();
+    expect(scroll.scroll).not.toHaveBeenCalled();
+    await host.scroll().resetToStartAfter(() => true);
+    render();
+    await expect(done).resolves.toEqual({ status: 'cancelled' });
+    expect(container.scrollTop).toBe(0);
+  });
+});
 
 // Exercise the public directive API and keep resolution aligned with fragment publication.
 describe('resolvePublicAnchor', () => {

@@ -68,6 +68,7 @@ Select the appropriate recipe and configuration based on application requirement
 | **Fallback / Return without Navigation** | [Reveal an application-selected fallback](../../recipes/scroll-to-anchor/#reveal-an-application-selected-fallback) | Since `1.5.0`: `scroll.reveal(target)` for rendered content; preserves URL, focus, and restoration         |
 | **Local Reading Targets**                | [Local Anchors](../../recipes/local-anchors/)                                                                      | Since `1.6.0`: `scrollAnchorVisibility="local"`; use `liveAnchor()` for the measured target                |
 | **Data-Ready, Unrendered Target**        | [Wait for a rendered anchor](../../recipes/wait-for-anchor/)                                                       | `scroll.waitForAnchor(id, { signal })` reports readiness without navigating or scrolling                   |
+| **Explicit Layout Switch**               | [Restore Reading Position](../../recipes/reading-position/)                                                        | `scroll.capturePosition()` before changing layout, then `scroll.restorePosition(snapshot, { signal })`     |
 
 ## Core Integration Rules & Common Pitfalls
 
@@ -125,6 +126,13 @@ See the [content-update guide](../../concepts/responsive-reading-position/) for 
 - **Lifecycle**: Supply a required `AbortSignal`. Results are `ready`, `cancelled`, and `superseded`; a newer request replaces the previous one in that region, while other regions stay independent. Missing targets do not time out—abort if the application knows they will not render.
 - **After readiness**: `ready` is a measurement moment, not a reservation. Recheck request identity and the signal, then call `scrollTo()` if navigation is still wanted; it resolves the target again and may return `false`. User interaction cancellation is opt-in through `cancelOnUserInteraction`.
 - Keep this API separate from `scrollSource` and data preparation. See the [type-checked wait recipe](../../recipes/wait-for-anchor/). The recipe and readiness concept link to the interactive Drawer demo.
+
+### 9. Capture and restore an explicit reading position
+
+- Check the installed package declarations first. Do not claim `scrollTo()` gives older packages the same displacement accuracy or leaves URL/history unchanged.
+- Capture before changing the layout. The snapshot is the public ID without `#` and a signed, finite CSS-pixel displacement; a local winner maps to its public ancestor's geometry. Handle `null` without guessing a target.
+- Restore in the same logical region with a caller-owned `AbortSignal`. The exact target may render later; abort if it never will. Handle `completed` (within one CSS pixel), `clamped` (scroll limit), `cancelled`, and `unavailable`. Instant is the default and overrides smooth when reduced motion is preferred.
+- Keep persistence and navigation separate. Restore never takes focus, writes fragment/history, or updates `restorationStatus()`. An independent later scroll may publish normally. The snapshot does not identify an exact word after reflow.
 
 ## Upgrade & Migration Workflow
 

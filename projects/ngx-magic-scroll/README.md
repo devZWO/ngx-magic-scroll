@@ -107,6 +107,27 @@ it, use an application-known public destination or omit the link. See the
 
 For responsive row-based grids, ordinary scrolling selects the first eligible card in the relevant row in DOM order. Resizing keeps the same card ID, even when its column changes. The [responsive grid recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/responsive-grid/) shows passive query sorting in a continuous document and `resetToStartAfter()` for a deliberate sort in an independent list. The reset waits for committed, ready content, scrolls only its own container, and leaves focus alone. Both layouts still restore on Back/Forward, including entries with the same fragment.
 
+## Explicit reading-position snapshots
+
+Before changing the layout, capture the current public reading anchor and its signed distance from
+the reading line. Apply the new layout and restore the snapshot in the same logical region:
+
+```ts
+const position = scroll.capturePosition();
+if (position) {
+  expanded.set(true);
+  const result = await scroll.restorePosition(position, { signal: controller.signal });
+  // completed, clamped, cancelled, or unavailable
+}
+```
+
+Use a caller-owned `AbortController`. Restore waits for the exact public anchor, never takes focus,
+and does not write URL/history. It defaults to instant movement and respects reduced motion if
+smooth movement was requested. One CSS pixel is the tolerance for reachable targets; otherwise the
+scroll offset is clamped. The library neither stores snapshots nor tracks exact text after reflow.
+Use this only if the installed package exposes both methods; `scrollTo()` does not restore the
+captured distance. See the [layout-switch recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/reading-position/).
+
 ## Supported data sources
 
 `scrollSource` accepts signals (including computed, writable, input and model signals), Angular `resource`/`rxResource`, a signal containing a resource, and plain input values. For signal forms, pass the field's value signal, such as `form().value`; no Angular Forms dependency is needed.

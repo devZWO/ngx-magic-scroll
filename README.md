@@ -64,6 +64,18 @@ This method is available only in package releases whose declarations expose it; 
 versions cannot use it. See the [wait-for-anchor recipe](docs/src/content/docs/recipes/wait-for-anchor.md)
 and [Drawer demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/drawer).
 
+## Restore reading position after a layout change
+
+Call `capturePosition()` before switching layouts, then `restorePosition(snapshot, { signal })`
+with an `AbortSignal`. The JSON snapshot stores the public anchor and its signed distance to the
+reading line. Restoration waits for that anchor in the same region, aligns within one CSS pixel
+or clamps to a scroll limit, and does not move focus or write URL/history. It does not persist
+snapshots or guarantee the same text after arbitrary wrapping. Check that your installed
+declarations expose both methods; `scrollTo()` is not a displacement-preserving alternative.
+
+See the [layout-switch recipe](docs/src/content/docs/recipes/reading-position.md) and try the
+[Responsive Grid demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/responsive-grid).
+
 ## Workspace
 
 - `projects/ngx-magic-scroll`: publishable `@devzwo/ngx-magic-scroll` library (the Angular project retains its original local name).

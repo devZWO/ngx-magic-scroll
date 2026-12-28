@@ -108,3 +108,4 @@ This example recreates a static list. Initial restoration runs once per `magicSc
 - [Angular rxResource](../rx-resource/), [NgRx Signal Store](../ngrx-signal-store/) and [TanStack Query](../tanstack-query/) supply asynchronous readiness.
 - [Paginated lists](../paginated-lists/) restores the loaded data range before scrolling.
 - [Anchor navigation](../scroll-to-anchor/) covers interaction options and navigation highlighting.
+- [Restore reading position after a layout switch](../reading-position/) uses an explicit pixel snapshot in the same region without changing route or history.

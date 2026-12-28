@@ -208,6 +208,28 @@ async function setupPendingNavigation(
 }
 
 describe('ScrollService', () => {
+  it('aligns the exact element inside a bordered scrollport without looking up its ID', () => {
+    const service = TestBed.inject(ScrollService);
+    element('duplicate', 1000);
+    const container = element('scrollport', 100, 600);
+    const target = element('duplicate', 147.5);
+    container.append(target);
+    Object.defineProperties(container, {
+      clientTop: { value: 5 },
+      clientHeight: { value: 500 },
+      scrollHeight: { value: 1000 },
+      scrollTop: { value: 200 },
+    });
+    container.scrollTo = vi.fn();
+    const lookup = vi.spyOn(document, 'getElementById');
+
+    expect(service.scrollElement(target, { scrollable: container, displacement: -7.25 })).toBe(
+      true,
+    );
+    expect(container.scrollTo).toHaveBeenCalledWith({ top: 229.75, behavior: 'instant' });
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
   it('handles missing targets and applies offsets in a single instant or smooth document scroll', () => {
     const service = TestBed.inject(ScrollService);
     expect(service.scroll('missing')).toBe(false);
