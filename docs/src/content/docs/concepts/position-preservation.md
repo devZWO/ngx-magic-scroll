@@ -32,6 +32,53 @@ The result is `completed` within one CSS pixel or `clamped` at the nearest physi
 
 This is separate from automatic resize and reflow compensation. A pixel distance cannot track the same text after arbitrary rewrapping. The library does not store snapshots or replay them on Back/Forward. See the [complete layout-switch recipe](../../recipes/reading-position/) and try the [Responsive Grid demo](/ngx-magic-scroll/demo/#/responsive-grid).
 
+### Explicit restoration lifecycle
+
+The directive owns one restore slot per region, separate from public `waitForAnchor()` calls and Router restoration. Lookup stays within the nearest `magicScroll` host and never substitutes a public ancestor at restore time. Readiness observers live only until the target becomes measurable or the task settles. The task revalidates the exact element and region before each movement; cancellation releases observers and queued frames, including an animation in progress.
+
+```mermaid
+sequenceDiagram
+    participant App
+    participant Region as MagicScrollDirective
+    participant Task as Restore task
+    participant DOM as Readiness and layout
+    App->>Region: Capture current geometry
+    App->>App: Request layout change
+    App->>Region: Restore snapshot with signal
+    Region->>Task: Start as current regional request
+    Task->>DOM: Observe until exact public target is measurable
+    alt Target ready and request current
+        loop Until geometry settles
+            Task->>DOM: Revalidate, measure and correct scrollport
+        end
+        Task-->>Region: Completed or clamped
+        Region-->>App: Result without URL or focus changes
+        alt Restored anchor is later removed
+            DOM->>Region: Data or layout refresh
+            Note over Region: Measure a replacement without scrolling or publishing
+        else Delayed scroll on the same port at the suppressed coordinates
+            DOM->>Region: Scroll notification
+            Note over Region: Keep marker, no fragment publication
+        else Port changes or subsequent scroll moves the port
+            Region->>Region: Clear restore marker
+            DOM->>Region: Independent scroll
+            Note over Region: Update live anchor, debounce fragment publication
+        end
+    else Cancelled or unavailable before settling
+        Task-->>Region: Release queued work
+        Note over Region: Keep the baseline if stationary, otherwise remeasure or clear it
+        Region-->>App: Cancelled or unavailable, without rollback
+    end
+```
+
+Only the computed scroll offset is clamped, not the snapshot. Both ordinary and clamped alignment use a one-CSS-pixel movement tolerance and confirm stable geometry on a later frame. This lets a browser settle at a fractional physical limit even when rounded dimensions report a slightly different limit.
+
+If an unfinished restore never moved the scrollport, it keeps the previous automatic-preservation baseline. If it did move, it measures the reached position or clears the baseline before handing ownership to a newer request. Losing the exact target during the task returns `unavailable` without navigating to a fallback. If the target disappears after a successful restore, an internal refresh can instead measure the current live anchor and save its displacement for future layout changes. This passive measurement does not scroll, move focus, write the URL or establish a new deliberate hold. A still-valid hold takes precedence over the geometric row leader.
+
+The restore marker pairs the scroll event target with the element that supplies `scrollTop` and `scrollLeft`. For document scrolling these are `Document` and its `scrollingElement` (falling back to the root element). Rebinding discards the old marker; internal refreshes neither consume it nor schedule publication. A preservation correction made at the suppressed offset carries the marker forward to the corrected coordinates.
+
+When testing this lifecycle in a browser, use independent DOM rectangles and scroll limits rather than `capturePosition()` for both measurements. Check delayed notifications separately from independent scrolls to catch both unexpected history writes and suppression that lasts too long.
+
 ## Live section tracking vs URL debouncing
 
 While scrolling, the active visible section geometry and anchor-relative pixel displacement are captured in real time, whereas updates to the browser's URL router are debounced by `debounceTime` (default 500ms) to avoid cluttering browser history during continuous motion. When automatic realignment or data updates occur during this debounce interval, `ngx-magic-scroll` preserves the real-time visible section and displacement rather than falling back to a stale URL anchor.
@@ -117,7 +164,7 @@ graph TD
     D -->|Yes| F{rAF Already Queued?}
     F -->|Yes| G[Coalesce into Existing Frame]
     F -->|No| H[Queue requestAnimationFrame]
-    H --> I[Execute preserve()]
+    H --> I["Execute preserve()"]
     I --> J[Calculate Delta against liveAnchor & savedDisplacement]
     J --> K{Delta === 0 or Anchored by Browser?}
     K -->|Yes| L[No-op: Native overflow-anchor already compensated]

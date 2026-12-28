@@ -76,8 +76,8 @@ export function createRestorePositionTask(options: RestoreTaskOptions) {
     if (scrollable !== scrollport || !Number.isFinite(top)) return finish('unavailable');
 
     const distance = Math.abs(top - scrollable.scrollTop);
-    const needsMovement = clamped ? distance >= 0.5 : distance > TOLERANCE;
-    if (options.smooth && !animation && distance > TOLERANCE) {
+    const needsMovement = distance > TOLERANCE;
+    if (options.smooth && !animation && needsMovement) {
       animation = {
         start: scrollable.scrollTop,
         time,

@@ -1103,7 +1103,7 @@ export class MagicScrollDirective {
     const offset = this.measurePositionOffset();
     const anchors = this.anchors();
     const winner =
-      this.getHeldCaptureAnchor(anchors, offset) ?? this.getGeometricCaptureAnchor(anchors, offset);
+      this.getHeldReadingAnchor(anchors, offset) ?? this.getGeometricReadingAnchor(anchors, offset);
     const target = winner && getNearestPublicAnchor(winner, this.host, this.options());
     if (
       !target ||
@@ -1115,7 +1115,7 @@ export class MagicScrollDirective {
     return Number.isFinite(displacement) ? { anchor: target.id, displacement } : null;
   }
 
-  private getHeldCaptureAnchor(
+  private getHeldReadingAnchor(
     anchors: readonly HTMLElement[],
     offset: number,
   ): HTMLElement | undefined {
@@ -1130,7 +1130,7 @@ export class MagicScrollDirective {
       : undefined;
   }
 
-  private getGeometricCaptureAnchor(
+  private getGeometricReadingAnchor(
     anchors: readonly HTMLElement[],
     offset: number,
   ): HTMLElement | undefined {
@@ -1183,6 +1183,7 @@ export class MagicScrollDirective {
     this.restorationScroll = undefined;
     this.revealScroll = undefined;
 
+    let moved = false;
     const task = createRestorePositionTask({
       document: this.document,
       host: this.host,
@@ -1204,8 +1205,12 @@ export class MagicScrollDirective {
         );
       },
       move: (scrollable, top) => {
+        const previousTop = scrollable.scrollTop;
         this.setScrollTopInstant(scrollable, top);
-        this.rememberPositionRestoreScroll(scrollable);
+        if (scrollable.scrollTop !== previousTop) {
+          moved = true;
+          this.rememberPositionRestoreScroll(scrollable);
+        }
       },
       finish: (alignment) => {
         this.positionRestore = undefined;
@@ -1215,6 +1220,9 @@ export class MagicScrollDirective {
           this.stickyDestination = anchor;
           this.stickyDisplacement = alignment.displacement;
           this.savePosition(alignment.displacement);
+        } else if (moved) {
+          // Cancellation finishes synchronously, before a superseding request takes ownership.
+          this.rebasePreservation();
         }
       },
     });
@@ -1242,6 +1250,21 @@ export class MagicScrollDirective {
       top: scrollable.scrollTop,
       left: scrollable.scrollLeft,
     };
+  }
+
+  private positionRestorePortAtBaseline(): HTMLElement | undefined {
+    const marker = this.positionRestoreScroll;
+    if (!marker) return undefined;
+    // Document receives the notification, but its scrolling element owns the coordinates.
+    const scrollable =
+      marker.target === this.document
+        ? (this.document.scrollingElement ?? this.document.documentElement)
+        : marker.target;
+    return scrollable === marker.scrollable &&
+      scrollable.scrollTop === marker.top &&
+      scrollable.scrollLeft === marker.left
+      ? marker.scrollable
+      : undefined;
   }
 
   private measurePositionOffset(): number {
@@ -1678,6 +1701,24 @@ export class MagicScrollDirective {
     this.savedLocalAnchor = target && isLocalAnchor(target) ? target : undefined;
   }
 
+  private rebasePreservation(): void {
+    const anchors = this.anchors();
+    const offset = this.measurePositionOffset();
+    const held = this.getHeldReadingAnchor(anchors, offset);
+    if (!held) this.stickyDestination = null;
+    const anchor = held ?? this.getGeometricReadingAnchor(anchors, offset);
+    if (anchor) {
+      const { displacement } = this.measureAnchorPosition(anchor, offset);
+      if (Number.isFinite(displacement)) {
+        this.liveAnchorState.set(anchor.id);
+        this.savePosition(displacement, anchor);
+        return;
+      }
+    }
+    this.liveAnchorState.set(null);
+    this.savePosition(0);
+  }
+
   private preservationTarget(anchor: string, expected?: HTMLElement): HTMLElement | undefined {
     const current = this.anchors().find((element) => element.id === anchor);
     if (current && (!expected || current === expected)) return current;
@@ -1688,6 +1729,14 @@ export class MagicScrollDirective {
     this.savePosition(0);
     this.onScroll();
     return undefined;
+  }
+
+  private executePreservation(anchor: string, displacement: number): boolean {
+    const restorePort = this.positionRestorePortAtBaseline();
+    const preserved = this.execute(anchor, { behavior: 'instant', displacement });
+    // A preservation correction at the suppressed offset is not independent movement either.
+    if (preserved && restorePort) this.rememberPositionRestoreScroll(restorePort);
+    return preserved;
   }
 
   /**
@@ -1710,10 +1759,7 @@ export class MagicScrollDirective {
       }
       const anchor = this.liveAnchor();
       if (!anchor || !this.preservationTarget(anchor, this.savedLocalAnchor)) return;
-      this.execute(anchor, {
-        behavior: 'instant',
-        displacement: this.savedDisplacement,
-      });
+      this.executePreservation(anchor, this.savedDisplacement);
     }
   }
 
@@ -1743,7 +1789,7 @@ export class MagicScrollDirective {
     this.layoutCorrectionFrameId = window.requestAnimationFrame(() => {
       this.layoutCorrectionFrameId = undefined;
       if (!this.preservationTarget(anchor, expectedLocalAnchor)) return;
-      const preserved = this.execute(anchor, { behavior: 'instant', displacement });
+      const preserved = this.executePreservation(anchor, displacement);
       // Keep the same card through the correction's own scroll event (including clamping).
       // A subsequent change in displacement or a user gesture releases this hold as for scrollTo.
       if (preserved) this.holdDestination(anchor);
@@ -2244,20 +2290,13 @@ export class MagicScrollDirective {
     if (this.positionRestore) return;
     const positionScroll = this.positionRestoreScroll;
     if (positionScroll) {
-      // An internal layout refresh must not publish the restored position or consume the marker.
-      if (!event) return;
+      // Refresh the preservation baseline without consuming the marker or feeding the URL spy.
+      if (!event) {
+        if (!this.smoothNavigation && !this.pendingDestination) this.rebasePreservation();
+        return;
+      }
       if (event.target === positionScroll.target) {
-        // Document receives the notification, but its scrolling element owns the coordinates.
-        const scrollable =
-          positionScroll.target === this.document
-            ? (this.document.scrollingElement ?? this.document.documentElement)
-            : positionScroll.target;
-        if (
-          scrollable === positionScroll.scrollable &&
-          scrollable.scrollTop === positionScroll.top &&
-          scrollable.scrollLeft === positionScroll.left
-        )
-          return;
+        if (this.positionRestorePortAtBaseline()) return;
         this.positionRestoreScroll = undefined;
       }
     }
