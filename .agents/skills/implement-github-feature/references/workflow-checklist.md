@@ -2,6 +2,11 @@
 
 Apply the [documentation responsibilities](../../../../CONTRIBUTING.md#documentation-responsibilities) during ticket drafting, implementation and release review. For a new or improved public feature, deliver the following together even if the request mentions only code. For fixes and internal changes, document the actual impact and skip unrelated edits. An accurate existing page may stay unchanged when you can identify the passage that already covers the behavior.
 
+## Review the navigation contract
+
+- [ ] **Ticket draft.** Use the [behavior matrices](../../../../docs/engineering/navigation-behavior.md#review-a-feature-or-improvement) to identify affected IDs, new interactions and guarantees at risk. Surface any product decision with a recommendation and the effects of simpler or narrower options.
+- [ ] **Implementation.** Recheck the relevant rows against the actual change, including direct requests without a ticket. Follow the [PO decision process](../../../../docs/engineering/navigation-behavior.md#when-a-product-decision-is-needed) for unresolved conflicts. Update affected rows and evidence in the same change.
+
 ## Make the feature observable
 
 - [ ] Extend a matching example in `projects/demo/src/app/`. For options, check `scroll-options.ts` and `param-help.data.ts`. For new examples, check `examples.ts` and `app.routes.ts`. Give users a starting state, instructions, visible expected outcome and a reset or retry. Show the default and changed behavior plus a meaningful failure or boundary case. Use the same public imports a consumer would use.

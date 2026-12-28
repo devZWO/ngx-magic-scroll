@@ -1,8 +1,26 @@
 # Navigation behavior
 
-**Review draft · baseline [5a53a30](https://github.com/devZWO/ngx-magic-scroll/tree/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9).** Use this index with the [design principles](design-principles.md). It grants no new guarantees. The [navigation guide](../src/content/docs/concepts/url-state-and-navigation.md), [position guide](../src/content/docs/concepts/position-preservation.md) and public TSDoc describe consumer behavior.
+**Required review index · evidence baseline [5a53a30](https://github.com/devZWO/ngx-magic-scroll/tree/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9).** Use this index with the [design principles](design-principles.md). It grants no new guarantees. The [navigation guide](../src/content/docs/concepts/url-state-and-navigation.md), [position guide](../src/content/docs/concepts/position-preservation.md) and public TSDoc describe consumer behavior.
 
 Each row has a stable ID. **Guide** links describe documented behavior. **Code** and **Test** links identify implementation or regression evidence at the baseline. They do not prove every combination or turn incidental behavior into a promise. Rows marked **Proposal** and the open boundaries below remain unsettled. Link accepted requirements here when available.
+
+## Review a feature or improvement
+
+Use these matrices during ticket drafting and implementation. An accepted OpenSpec requirement defines the intended behavior. Until it covers a case, check existing public guarantees. Use the rows to find interactions and evidence. A row alone cannot veto a feature or authorize a change to the contract.
+
+1. Trace the intended effect, competing operations and target selection. Cite the affected IDs in the ticket or PR. If no row applies, briefly explain why. Consider delayed effects and the behavior consumers already rely on.
+2. Add a stable ID for a material new interaction, such as a late focus transfer after interruption. Update affected rows and link the relevant requirements and tests where available. Flag gaps. Keep the index focused on plausible risks and avoid enumerating every combination.
+3. Distinguish stale evidence from a real conflict. If the agreed behavior is clear and a row is outdated, correct it with a source. If an implementation violates an unchanged guarantee, treat it as a regression.
+
+### When a product decision is needed
+
+If preserving an interaction would undermine the feature, force unnecessary complexity or require a change in scope, raise the trade-off with the product owner (PO) in the ticket or PR. Include the affected IDs and guarantee, the desired outcome, who would notice a difference, and a recommendation. Compare the cost of preserving the behavior with a simpler alternative or narrower scope. State what each option leaves unsupported.
+
+Continue independent work. Leave the disputed behavior open until the PO decides. Keep existing expectations visible and report failing tests. Never silently narrow the feature, add a workaround just to satisfy a row, or weaken a check to hide a conflict.
+
+Record the decision and rationale. Reflect the agreed scope in acceptance criteria, affected rows, tests and documentation. Update OpenSpec for contract changes. Changing a [binding boundary](design-principles.md#how-to-apply-the-principles) still requires an explicit [architecture decision](adr/README.md).
+
+**Illustrative decision request (EFF-01, INT-04).** A feature needs to scroll to a section and focus a child control. Should it also wait for a control rendered later? Limiting focus to a control present when scrolling finishes avoids another wait, but leaves late controls unfocused. Supporting late controls requires a defined wait and cancellation policy. Either way, an interrupted request must never move focus later. This example leaves the scope of [#49](https://github.com/devZWO/ngx-magic-scroll/issues/49) open.
 
 ## Reading the matrices
 
