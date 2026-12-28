@@ -64,6 +64,7 @@ Check for the forbidden follow-up even after the immediate outcome. Evidence lin
 | INT-18 | Region teardown + queued work | Release owned resources | Old focus, wait or restore acts | [Test][destroy], [Test][regional], [Test][cleanup] |
 | INT-19 | Deferred spy + same-fragment traversal | Respect activated entry | Deferred write replaces it | [Test][traversal] |
 | INT-20 | Reset + failed or superseded update | Skip obsolete reset | Late reset on another visit | [Test][overlap] |
+| INT-21 | External navigation awaiting a guard or resolver + background fragment write | Defer and recheck after settlement | Supersede the navigation or its redirect, or publish on the wrong route | [Test][guard], [Test][redirect-guard], [Test][path-change] |
 
 Admission matters. A [position restore][admit] can return `cancelled` while a destination or reset is pending. A malformed snapshot that reaches validation returns `unavailable`. Neither displaces a current restore. A well-formed snapshot with a missing target may instead enter a wait.
 
@@ -92,6 +93,14 @@ Determine the reason for an action before selecting its target (DP-02 to DP-05).
 - **[Publication classification #45](https://github.com/devZWO/ngx-magic-scroll/issues/45).** Passive writes, explicit scrolls and local-fragment redirects have different causes. [Separate internal write paths][origins] reach [one Router marker][write]. The [current classifier][classify] accepts transient information and excludes `popstate` from the state fallback. The marker alone cannot identify passive writes exclusively. Distinguish classification of the cause from deciding whether a publication should trigger another navigation. Keep the public meaning open. Characterize each cause, deferred writes, external links, native hash changes and traversal with old state.
 - **EFF-10 and EFF-11.** Characterize what the spy publishes after correction or reset before promising neutrality. Observe Router events, replacement writes and unrelated state as well as the final URL.
 - **DST-10 to DST-13.** Check two visits with identical URLs, failed departure, a late preparation result and loss of a chosen target. Keep fallback for unavailability distinct from cancellation.
+
+## Consumer integration scenarios to verify
+
+Derive regression cases from observable behavior. Keep the fixture independent of any particular application, checkout or data model.
+
+- **Publication and navigation (EFF-01, EFF-08, INT-14, INT-21).** Use two collapsible sections. Scroll past one and let publication settle. Check that it stays closed and focus remains in place. Navigate deliberately, then receive the library's own fragment update. Check that the consumer does not repeat the movement. Follow an external link to the same fragment and check that it can still be handled. Exercise both acceptance and cancellation of a pending leave guard. A deferred write can still be valid on the original route after a [guard cancellation][guard-cancel].
+- **Entry ownership (EFF-08, INT-19).** Put unrelated metadata on an entry. Verify that a fragment replacement preserves it. Separately create a new visit with the same URL, then traverse both entries. Check that stale publication metadata cannot turn a fresh visit or traversal into a passive write. Observe the actual Router events and stored state. The [state preservation test][state] covers the replacement payload only. The public integration mechanism for new visits remains open.
+- **Late content (EFF-03, INT-10, DST-13).** Let the application decide which section to open. Delay rendering, supersede the request, then render the original target. Check for no stale disclosure, scrolling or focus. Repeat with a target that never appears and an explicit application cancellation. Missing DOM alone conveys no domain decision.
 
 ## Regression scenario to verify
 
@@ -144,3 +153,7 @@ Use the [browser scenarios][grid] and [state preservation test][state] as starti
 [prepare]: https://github.com/devZWO/ngx-magic-scroll/issues/28
 [return]: https://github.com/devZWO/ngx-magic-scroll/issues/29
 [orphan]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/magic-scroll.directive.ts#L1347-L1373
+[guard]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/navigation/navigation.spec.ts#L1094-L1120
+[guard-cancel]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/navigation/navigation.spec.ts#L1122-L1150
+[redirect-guard]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/navigation/navigation.spec.ts#L1152
+[path-change]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/navigation/navigation.spec.ts#L1520
