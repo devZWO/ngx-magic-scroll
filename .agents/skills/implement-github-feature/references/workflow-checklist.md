@@ -1,6 +1,6 @@
 # Public feature checklist
 
-Use this for ticket scope, implementation evidence and release review. For a new or improved public feature, deliver the following together even if the request mentions only code. For fixes and internal changes, document the actual impact and skip unrelated edits. An accurate existing page may stay unchanged when you can identify the passage that already covers the behavior.
+Apply the [documentation responsibilities](../../../../CONTRIBUTING.md#documentation-responsibilities) during ticket drafting, implementation and release review. For a new or improved public feature, deliver the following together even if the request mentions only code. For fixes and internal changes, document the actual impact and skip unrelated edits. An accurate existing page may stay unchanged when you can identify the passage that already covers the behavior.
 
 ## Make the feature observable
 
@@ -11,8 +11,9 @@ Use this for ticket scope, implementation evidence and release review. For a new
 ## Keep the developer experience consistent
 
 - [ ] Document affected public symbols in TSDoc, including defaults, limits, side effects, errors and examples. Reuse an existing `@category` where possible. Check TypeDoc output and navigation in `docs/astro.config.mjs`. Preserve existing links. The sidebar also groups by symbol kind. Verify the actual generated method fragments.
-- [ ] Update the relevant concept and practical recipe under `docs/src/content/docs/`. Link the concept, recipe, API and live demo. Explain migrations where needed. Record implementation invariants and test strategy for maintainers in `docs/src/content/docs/maintainers.md` or the relevant developer guide.
-- [ ] Update the root `README.md` for discovery, `projects/ngx-magic-scroll/README.md` for installed-package usage and root `CHANGELOG.md` under `## Unreleased` (create the section if missing). Keep links usable from each destination.
+- [ ] Update the relevant concept and practical recipe under `docs/src/content/docs/`. Link the concept, recipe, API and live demo. Explain migrations where needed. Document implementation constraints near the code and cover them in tests.
+- [ ] Review the final diff. If the Maintainers page changed, identify which project or contact fact changed. Keep feature and maintenance details off `maintainers.md`.
+- [ ] Review the root `README.md` for discovery and `projects/ngx-magic-scroll/README.md` for installed-package usage. Update only affected guidance and check links from each destination. Record the consumer impact in root `CHANGELOG.md` under `## Unreleased` (create the section if missing).
 
 ## Enable correct AI-assisted integration
 

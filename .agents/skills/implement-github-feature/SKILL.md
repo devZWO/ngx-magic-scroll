@@ -1,11 +1,11 @@
 ---
 name: implement-github-feature
-description: Implement a feature for ngx-magic-scroll, API enhancement or behavior fix from a GitHub issue, URL or direct request. Includes tests, interactive demo, public and maintainer docs, AI guidance and package verification. Excludes purely operational work.
+description: Implement a feature for ngx-magic-scroll, API enhancement or behavior fix from a GitHub issue, URL or direct request. Includes tests, interactive demo, consumer documentation, AI guidance and package verification. Excludes purely operational work.
 ---
 
 # Implement a GitHub feature
 
-Read [AGENTS.md](../../../AGENTS.md), [CONTRIBUTING.md](../../../CONTRIBUTING.md) and the [feature checklist](references/workflow-checklist.md) before planning. Apply the checklist even when the issue omits documentation or demo work. Use [author-development-ticket](../author-development-ticket/SKILL.md) for issue writing and [prepare-release](../prepare-release/SKILL.md) for versioning.
+Read [AGENTS.md](../../../AGENTS.md), [CONTRIBUTING.md](../../../CONTRIBUTING.md) and the [feature checklist](references/workflow-checklist.md) before planning. Follow the [documentation responsibilities](../../../CONTRIBUTING.md#documentation-responsibilities) even when a ticket uses “maintainer guidance” for technical details. Apply the checklist even when the issue omits documentation or demo work. Use [author-development-ticket](../author-development-ticket/SKILL.md) for issue writing and [prepare-release](../prepare-release/SKILL.md) for versioning.
 
 ## Establish the contract
 

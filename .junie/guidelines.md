@@ -66,3 +66,7 @@ You are an expert in TypeScript, Angular, and scalable web application developme
 ## Commit Messages
 
 - Commit messages must follow the [Conventional Commits](https://www.conventionalcommits.org/) specification (e.g. `feat: ...`, `fix: ...`, `docs: ...`, `chore: ...`, `refactor: ...`).
+
+## Documentation
+
+Follow the [documentation responsibilities](../CONTRIBUTING.md#documentation-responsibilities). Keep feature details and technical procedures off the public Maintainers page.
