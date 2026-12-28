@@ -1,138 +1,24 @@
 ---
 name: implement-github-feature
-description: Use when implementing a GitHub feature ticket or issue (#id) for ngx-magic-scroll. Automates ticket ingestion, conflict analysis, demo app expansion, TDD with 100% Vitest coverage, inline explanations, Mermaid documentation, and validation pipeline. Excludes CI and infrastructure tickets.
+description: Implement a feature for ngx-magic-scroll, API enhancement or behavior fix from a GitHub issue, URL or direct request. Includes tests, interactive demo, consumer documentation, AI guidance and package verification. Excludes purely operational work.
 ---
 
-# Implement GitHub Feature
+# Implement a GitHub feature
 
-Automates the structured, end-to-end implementation of functional feature tickets from GitHub issues for the `ngx-magic-scroll` project.
+Read [AGENTS.md](../../../AGENTS.md), [CONTRIBUTING.md](../../../CONTRIBUTING.md) and the [feature checklist](references/workflow-checklist.md) before planning. Follow the [documentation responsibilities](../../../CONTRIBUTING.md#documentation-responsibilities) even when a ticket uses “maintainer guidance” for technical details. Apply the checklist even when the issue omits documentation or demo work. Use [author-development-ticket](../author-development-ticket/SKILL.md) for issue writing and [prepare-release](../prepare-release/SKILL.md) for versioning.
 
-## Scope & Trigger Policy
+## Establish the contract
 
-- **Applies to**: Functional feature requests, user-facing behavior additions, and API enhancements referenced by GitHub issue ID (e.g., `#12`, `issue #10`, or GitHub issue URLs).
-- **Does NOT apply to**: Infrastructure tasks, CI/CD pipeline workflows, dependency version bumps, or DevOps tooling. If a ticket is purely infrastructural, decline or redirect to general development workflows.
+1. Confirm the repository and current changes. Resolve issue numbers against `devZWO/ngx-magic-scroll`. Read the full issue, relevant comments and dependencies via GitHub or authenticated `gh`. For a direct request, use the supplied requirements. If evidence is missing, identify what remains uncertain. Ignore files under `proposal/` as required by the repository workflow.
+2. Compare acceptance criteria with `projects/ngx-magic-scroll/src/public-api.ts`, affected implementation, tests, published behavior and examples. Separate approved decisions from suggested implementation details. Surface material contradictions before changing the contract.
+3. Map each criterion to a regression test, a demo observation and the docs a consumer would use. Identify compatibility risks, unintended side effects and any migration. Keep unrelated work out of scope.
 
----
+## Implement and demonstrate
 
-## Core Execution Workflow
+- Write failing Vitest tests first or alongside the implementation. Exercise public behavior with strict types and complete fixtures, including failure, cleanup and repeated use where relevant. Preserve existing defaults and test unchanged callers. Review signal reactivity, SSR guards, router fragments, history, focus, restoration, scroll spy, dynamic layout and user cancellation where affected. See [quality standards](references/quality-standards.md).
+- Keep the reusable behavior in the library. Export only the intended contract through the public entry point. Explain non-obvious invariants near the code. Use a Mermaid diagram when it clarifies a sequence or ownership boundary.
+- Complete the linked checklist in the same change. A new or enhanced feature needs a working demo and updated consumer and AI guidance even when its TypeScript signature is unchanged. For a correction that restores an existing documented contract, reproduce it, add regression coverage and correct stale examples or guidance.
 
-Execute feature implementation systematically across 5 sequential phases:
+## Verify and report
 
-```mermaid
-graph TD
-    A[Phase 1: Ingest Ticket & Check Conflicts] --> B[Phase 2: Design & Expand Interactive Demo]
-    B --> C[Phase 3: TDD Implementation & 100% Coverage]
-    C --> D[Phase 4: Inline Comments & Mermaid Documentation]
-    D --> E[Phase 5: Run Verification Pipeline]
-```
-
-### Phase 1: Ticket Ingestion & Conflict Analysis
-
-1. **Retrieve Ticket Details**:
-   - Extract the issue ID `#id` from user instructions.
-   - Fetch the issue description via GitHub REST API:
-     ```bash
-     curl -s "https://api.github.com/repos/devZWO/ngx-magic-scroll/issues/<ID>"
-     ```
-   - Extract user requirements, acceptance criteria, and edge cases from the API response or prompt text.
-2. **Explicit Proposal Isolation**:
-   - **CRITICAL**: Completely ignore any local markdown or code files located under the `proposal/` directory. The GitHub issue description and repository code are the sole sources of truth.
-3. **Scope & Capability Filter**:
-   - Verify that the ticket defines a functional product feature. Reject or re-scope if it is an infrastructure-only task.
-4. **Conflict & Architecture Analysis**:
-   - Evaluate proposed changes against existing architecture:
-     - Signal reactivity (`signal`, `computed`, `effect`)
-     - Router fragment and navigation integration
-     - Delayed initial scroll restoration and user-interaction tracking
-     - Anchor spy / active section containment algorithms
-   - Verify backwards compatibility for public API exports in `projects/ngx-magic-scroll/src/public-api.ts`.
-   - See [Workflow Checklist](references/workflow-checklist.md) for detailed verification items.
-
----
-
-### Phase 2: Interactive Demo Expansion
-
-Demonstrate every new feature or parameter interactively in `projects/demo`:
-
-1. **Parameter & Control Integration**:
-   - Update `projects/demo/src/app/data/scroll-options.ts` and `param-help.data.ts` if new options or flags are introduced.
-   - Add intuitive controls (sliders, select boxes, toggles) to the demo options sidebar.
-2. **Interactive Showcase & Visual Feedback**:
-   - Add new demo section examples in `projects/demo/src/app/data/examples.ts` or create dedicated showcase routes/components when appropriate.
-   - Ensure visual aids (e.g. `ActiveZoneOverlay`) clearly depict runtime behavior and active states.
-3. **Adherence to UI Standards**:
-   - Follow Angular 22 conventions (standalone default, signal forms, class/style bindings, no deprecated modules).
-   - Ensure all demo additions satisfy WCAG AA accessibility standards.
-
----
-
-### Phase 3: Test-Driven Development (TDD) & 100% Coverage
-
-1. **Author Tests First**:
-   - Create or update Vitest unit tests (`*.spec.ts`) before or in direct tandem with implementation.
-   - Cover boundary conditions, edge cases, error handling, and rapid successive events.
-2. **SSR Safety Mandate**:
-   - Ensure code is fully server-side rendering (SSR) resilient.
-   - Never access globals (`window`, `document`, `navigator`) without null checks or guards:
-     ```typescript
-     if (typeof window === 'undefined') {
-       return;
-     }
-     const view = document.defaultView;
-     ```
-3. **Strict Type Safety in Tests**:
-   - **Never** use `any` or `as any` in production code or test suites.
-   - Build complete typed test doubles or mock objects with explicit types.
-4. **100% Coverage Verification**:
-   - Execute the test suite and verify 100% statement, branch, function, and line coverage:
-     ```bash
-     pnpm run test:ci
-     ```
-   - See [Quality Standards](references/quality-standards.md) for testing conventions.
-
----
-
-### Phase 4: Inline Code Comments & Documentation
-
-1. **Inline Explanations for Complex Logic**:
-   - Add descriptive inline comments explaining non-trivial algorithms, including:
-     - Viewport coordinate calculations and offset normalization
-     - Intersection and containment math
-     - Queueing, debouncing, and restoration loop prevention
-2. **Mermaid Diagrams**:
-   - Enrich documentation in `docs/src/content/docs/` and project `README.md` with Mermaid diagrams (`sequenceDiagram`, `flowchart TD`, `graph`).
-   - Illustrate asynchronous event flows, component relationships, or state transitions.
-3. **Documentation Site Updates**:
-   - Update API reference tables, guide articles, and recipe snippets in `docs/`.
-
----
-
-### Phase 5: Verification Pipeline & Quality Gates
-
-Run the complete validation pipeline to ensure high reliability and zero regressions:
-
-```bash
-# 1. Linting & formatting
-pnpm run lint
-pnpm run format:check
-
-# 2. CI Unit testing with coverage validation
-pnpm run test:ci
-
-# 3. Recipe verification
-pnpm run recipes:check
-
-# 4. Full multi-project build
-pnpm run build
-```
-
-Commit changes using Conventional Commits format (e.g., `feat: support anchor-relative displacement (#12)`).
-
----
-
-## Detailed References
-
-For detailed guidelines and checklists, refer to:
-
-- [Workflow Checklist](references/workflow-checklist.md) — Comprehensive phase-by-phase execution checklist.
-- [Quality Standards](references/quality-standards.md) — Angular 22, TypeScript, testing, and documentation standards.
+Run focused checks during development and the checklist's final checks on the finished changes. Recheck affected outputs after fixes. Report each criterion with its evidence, the demo route and reproduction steps, changed docs and AI examples, actual checks, failures and gaps. Explain any inapplicable item. Keep the version unchanged and record user-visible changes under Unreleased. Use Conventional Commits when asked to commit. Leave publication and issue closure to explicit requests.
