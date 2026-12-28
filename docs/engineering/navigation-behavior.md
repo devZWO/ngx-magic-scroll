@@ -1,0 +1,146 @@
+# Navigation behavior
+
+**Review draft · baseline [5a53a30](https://github.com/devZWO/ngx-magic-scroll/tree/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9).** Use this index with the [design principles](design-principles.md). It grants no new guarantees. The [navigation guide](../src/content/docs/concepts/url-state-and-navigation.md), [position guide](../src/content/docs/concepts/position-preservation.md) and public TSDoc describe consumer behavior.
+
+Each row has a stable ID. **Guide** links describe documented behavior. **Code** and **Test** links identify implementation or regression evidence at the baseline. They do not prove every combination or turn incidental behavior into a promise. Rows marked **Proposal** and the open boundaries below remain unsettled. Link accepted requirements here when available.
+
+## Reading the matrices
+
+- A request names a destination. A held destination can retain precedence over geometry while eligible. The live anchor can be local. The published fragment can lag behind it or refer to its public ancestor.
+- A reading position contains a public identity and signed displacement. A return selection would express a choice for a particular visit. Neither can be inferred from URL equality.
+- Count delayed effects caused by the operation, including queued browser events and debounced writes. A later independent scroll starts a separate chain. Check both suppression and recovery (DP-06, DP-11).
+- Compare competing work in the same region and navigation context. Revalidate ownership across container changes. Coordinate shared URL, history and focus even when geometry is independent (DP-07, DP-12).
+
+## A. Observable effects
+
+A dash (—) means no change attributable to this operation in that dimension. **Replace** applies only when a fragment write actually occurs. **Merge** describes passing through existing state with library metadata. Preserve unrelated application and region data. Router bookkeeping can still change. Check unrelated state separately from URL and history length.
+
+| ID | Operation | Viewport | Live anchor | Fragment | Entry | State | Focus | Basis |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| EFF-01 | `scrollTo` on success | Align | Requested | Eligible public ID | Replace | Merge | Opt-in | [Code][scroll] |
+| EFF-02 | `reveal` | If needed | May remeasure | — | — | — | — | [Test][reveal] |
+| EFF-03 | `waitForAnchor` | — | — | — | — | — | — | [Test][wait] |
+| EFF-04 | `resolvePublicAnchor` | — | — | — | — | — | — | [Test][resolve] |
+| EFF-05 | `capturePosition` | — | — | — | — | — | — | [Test][capture] |
+| EFF-06 | `restorePosition` | Restore or clamp | Hold or rebase | — | — | — | — | [Guide][position] |
+| EFF-07 | Passive measurement | — | Recompute | — | — | — | — | [Code][measure] |
+| EFF-08 | Spy publication | — | — | Eligible public ID | Replace | Merge | — | [Code][write] |
+| EFF-09 | Incoming restoration | Resolve and align | Resolved | Preserve or redirect local | Replace on redirect | Merge on redirect | — | [Test][redirect] |
+| EFF-10 | Layout preservation | Correct | Hold or remeasure | Spy possible | Via spy | Via spy | — | [Code][layout] |
+| EFF-11 | `resetToStartAfter` | Start after commit | Reassess | Spy possible | Via spy | Via spy | — | [Code][reset] |
+| EFF-12 | Discard or suspend spy writes | — | — | — | — | — | — | [Test][suspend] |
+
+EFF-09 excludes the initiating Router navigation. For a recognized local fragment with no eligible public ancestor, [restoration ends without scrolling][orphan]. EFF-11 excludes the application's update callback. Its promise tracks the update, not the eventual movement. A rejected or uncommitted update skips the reset. A layout correction can re-enter measurement, so EFF-10 has a weaker publication guarantee than EFF-06.
+
+### Outcomes that look like no change
+
+- **EFF-01.** A missing target can return `false` after cancelling position restoration, queued focus and pending spy work. An eligible target skipped by `ignoreWhenInView` can still [receive focus][skip]. Existing `focus: true` targets the anchor. A distinct recipient is a [proposal in #49](https://github.com/devZWO/ngx-magic-scroll/issues/49).
+- **EFF-02.** A rejected target exits early. A valid visible target can also return `false` while [ending smooth navigation and discarding work][noop]. Public restoration status and a pending explicit position restore have separate lifetimes.
+- **EFF-03 and EFF-12.** Coordination can change without visible movement. A new wait can supersede an earlier wait. Suspending publication discards old spy work while live measurement and explicit navigation remain available.
+
+## B. Competing operations
+
+Check for the forbidden follow-up even after the immediate outcome. Evidence links cover the indicated paths. Treat the full delayed sequence as a review target until exercised.
+
+| ID | Active work and event | Expected result | Forbidden follow-up | Basis |
+| --- | --- | --- | --- | --- |
+| INT-01 | Initial restore + relevant gesture | Cancel attempt | Late jump on data arrival | [Test][initial] |
+| INT-02 | Pending destination + new navigation | New request takes over | Old completion | [Test][newroute] |
+| INT-03 | Smooth navigation + new destination | Retire old focus | Focus on old target | [Test][newfocus] |
+| INT-04 | Smooth navigation + user interruption | Yield | Stale completion moves focus | [Test][interrupt] |
+| INT-05 | Position restore + regional interruption | Cancel and rebase if moved | Rollback or fallback | [Code][rebase], [Test][regional] |
+| INT-06 | Position restore + admitted replacement | Cancel earlier restore | Earlier result wins | [Test][regional] |
+| INT-07 | Waiting restore + malformed or pre-aborted request | Reject newcomer | Valid wait displaced | [Test][invalid] |
+| INT-08 | Target lost during alignment | Report unavailable | Substitute navigation | [Test][lost] |
+| INT-09 | Target lost after successful restore | Remeasure silently | Publish before independent movement | [Test][removed] |
+| INT-10 | Wait + admitted wait in region | Old wait superseded | Stale callback resolves ready | [Test][supersede] |
+| INT-11 | Wait + pre-aborted wait | Keep original | Cancel original | [Test][preabort] |
+| INT-12 | Wait + work in separate region | Remain independent | Cross-region cancellation | [Test][regions] |
+| INT-13 | Wait + user input | Cancel on relevant input only if enabled | Editable or foreign input cancels wait | [Test][editable] |
+| INT-14 | Spy debounce + explicit destination | Drop stale write | Old fragment replaces destination | [Test][discard] |
+| INT-15 | Nested suspension + resume | Release one hold | Replay stale value on resume | [Test][suspend] |
+| INT-16 | Smooth navigation + layout shift | Defer preservation | Competing correction mid-flight | [Test][smooth] |
+| INT-17 | Queued correction + scroll gesture | Retire correction | Jump back after reflow | [Test][gesture] |
+| INT-18 | Region teardown + queued work | Release owned resources | Old focus, wait or restore acts | [Test][destroy], [Test][regional], [Test][cleanup] |
+| INT-19 | Deferred spy + same-fragment traversal | Respect activated entry | Deferred write replaces it | [Test][traversal] |
+| INT-20 | Reset + failed or superseded update | Skip obsolete reset | Late reset on another visit | [Test][overlap] |
+
+Admission matters. A [position restore][admit] can return `cancelled` while a destination or reset is pending. A malformed snapshot that reaches validation returns `unavailable`. Neither displaces a current restore. A well-formed snapshot with a missing target may instead enter a wait.
+
+## C. Destination selection
+
+Determine the reason for an action before selecting its target (DP-02 to DP-05). A higher-priority action cannot publish a private field ID.
+
+| ID | Situation | Source to use | Guard against | Basis |
+| --- | --- | --- | --- | --- |
+| DST-01 | Fresh public link | Requested fragment | Replaying unrelated progress | [Guide][url] |
+| DST-02 | Explicit scroll | Requested eligible target | Stale live anchor | [Code][scroll] |
+| DST-03 | Explicit position restore | Supplied public snapshot | URL winning over displacement | [Guide][position] |
+| DST-04 | Valid held card in a shared row | Deliberate identity | First card replacing it | [Test][grid] |
+| DST-05 | Passive movement after hold ends | Current reading geometry | Stale request | [Guide][url] |
+| DST-06 | Reflow | Valid reading context | Stale published URL | [Guide][position] |
+| DST-07 | Local field requested in the region | Field for movement | Scrolling to ancestor instead | [Test][local] |
+| DST-08 | Publication or snapshot of local target | Eligible public ancestor, its geometry for capture | Leaking local ID or using field offset | [Test][capture], [Test][local] |
+| DST-09 | Incoming local fragment | Eligible public ancestor if available | Opening a transient editor | [Test][redirect] |
+| DST-10 | Traversal with a valid return choice | Choice for that return | Older passive snapshot | Proposal [#29][return] |
+| DST-11 | Traversal without a choice, persistence enabled | Matching entry snapshot | Ordinary fragment replay | Proposal [#27][history] |
+| DST-12 | Traversal without usable metadata | Normal restoration policy once | Retrying after cancellation | Proposal [#27][history] |
+| DST-13 | Target missing or filtered | Application determines availability | Inferring deletion from DOM absence | Proposal [#28][prepare] |
+
+## Open contract boundaries
+
+- **[Publication classification #45](https://github.com/devZWO/ngx-magic-scroll/issues/45).** Passive writes, explicit scrolls and local-fragment redirects have different causes. [Separate internal write paths][origins] reach [one Router marker][write]. The [current classifier][classify] accepts transient information and excludes `popstate` from the state fallback. The marker alone cannot identify passive writes exclusively. Distinguish classification of the cause from deciding whether a publication should trigger another navigation. Keep the public meaning open. Characterize each cause, deferred writes, external links, native hash changes and traversal with old state.
+- **EFF-10 and EFF-11.** Characterize what the spy publishes after correction or reset before promising neutrality. Observe Router events, replacement writes and unrelated state as well as the final URL.
+- **DST-10 to DST-13.** Check two visits with identical URLs, failed departure, a late preparation result and loss of a chosen target. Keep fallback for unavailability distinct from cancellation.
+
+## Regression scenario to verify
+
+For INT-05, interrupt a partly completed restore from A toward B. Trigger a layout change and let queued frames, scroll events and publication debounce settle. Check for no rollback to A, no continued alignment to B, no focus transfer and no URL or history write caused by the cancelled request. Then make a distinct user scroll and verify normal publication resumes. Separate the user's own movement from the cancelled work when observing writes.
+
+Use the [browser scenarios][grid] and [state preservation test][state] as starting points. Record evidence for each phase separately. A passing result for a single method does not establish the entire sequence.
+
+[scroll]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/magic-scroll.directive.ts#L1291-L1340
+[measure]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/magic-scroll.directive.ts#L2329-L2339
+[layout]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/magic-scroll.directive.ts#L1790-L1797
+[reset]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/magic-scroll.directive.ts#L914-L939
+[noop]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/magic-scroll.directive.ts#L971-L1007
+[rebase]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/magic-scroll.directive.ts#L1215-L1226
+[admit]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/magic-scroll.directive.ts#L1157-L1175
+[write]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/navigation/linked-route-fragment.ts#L189-L215
+[origins]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/navigation/linked-route-fragment.ts#L274-L278
+[classify]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/navigation/linked-route-fragment.ts#L45-L56
+[reveal]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L3685
+[resolve]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L1391
+[capture]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L528
+[suspend]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L7545
+[skip]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L6339
+[initial]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L5117
+[newroute]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L5889
+[newfocus]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L6397
+[interrupt]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L6357
+[regional]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L1247
+[invalid]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L1097
+[lost]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L1209
+[removed]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L795
+[supersede]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L1752
+[preabort]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L1784
+[regions]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L1150
+[editable]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L2044
+[discard]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L7509
+[smooth]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L7088
+[gesture]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L6927
+[destroy]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L1808
+[cleanup]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L6687
+[overlap]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L2776
+[redirect]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L2185
+[traversal]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/navigation/navigation.spec.ts#L1568
+[state]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/navigation/navigation.spec.ts#L1713
+[grid]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/demo/e2e/responsive-grid.spec.ts
+[local]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/demo/e2e/local-anchors.spec.ts
+[wait]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/demo/e2e/wait-for-anchor.spec.ts
+[url]: ../src/content/docs/concepts/url-state-and-navigation.md
+[position]: ../src/content/docs/concepts/position-preservation.md
+[history]: https://github.com/devZWO/ngx-magic-scroll/issues/27
+[prepare]: https://github.com/devZWO/ngx-magic-scroll/issues/28
+[return]: https://github.com/devZWO/ngx-magic-scroll/issues/29
+[orphan]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/magic-scroll.directive.ts#L1347-L1373
