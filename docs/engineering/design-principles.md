@@ -1,6 +1,6 @@
 # Navigation design principles
 
-**Agreed design rules.** The boundaries, goals and conflict resolution order guide design reviews. They do not change the public API or certify current behavior. Use the [navigation guide](../src/content/docs/concepts/url-state-and-navigation.md), [position guide](../src/content/docs/concepts/position-preservation.md) and public TSDoc to check the contract. Cite tests separately as evidence. Surface any disagreement before changing behavior.
+**Agreed design rules.** The boundaries, goals and conflict resolution order guide design reviews. They do not change the public API or certify current behavior. Review the [OpenSpec baseline](../../openspec/README.md), [ADR index](adr/README.md) and [behavior matrices](navigation-behavior.md) together. Use the [navigation guide](../src/content/docs/concepts/url-state-and-navigation.md), [position guide](../src/content/docs/concepts/position-preservation.md) and public TSDoc to check the contract. Cite tests separately as evidence. Surface any disagreement before changing behavior.
 
 ## How to apply the principles
 

@@ -33,7 +33,7 @@ This decision leaves storage, visit identity and automatic replay to [#27](https
 
 ## Related material
 
-See the [index](README.md), [design principles](../design-principles.md), [matrix rows EFF-05, EFF-06, DST-03, DST-04 and DST-08](../navigation-behavior.md) and [position guide](../../src/content/docs/concepts/position-preservation.md). Regression examples cover [signed fractions and card identity][card], [public ancestor geometry][ancestor] and [fractional scroll limits][limit].
+[POS-01](../../../openspec/specs/reading-position/spec.md#requirement-pos-01-snapshot-identity), [POS-02](../../../openspec/specs/reading-position/spec.md#requirement-pos-02-exact-position-restore). See the [index](README.md), [design principles](../design-principles.md), [matrix rows EFF-05, EFF-06, DST-03, DST-04 and DST-08](../navigation-behavior.md) and [position guide](../../src/content/docs/concepts/position-preservation.md). Regression examples cover [signed fractions and card identity][card], [public ancestor geometry][ancestor] and [fractional scroll limits][limit].
 
 [card]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L397
 [ancestor]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L528

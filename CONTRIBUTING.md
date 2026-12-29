@@ -20,6 +20,10 @@ Run `pnpm recipes:check` after changing recipes. It builds the public package an
 
 Data-source integration tests use real Angular resources, NgRx Signal Store and TanStack Query with controlled Observables and Promises. No backend is required. Keep NgRx and TanStack as development dependencies only. Browser layout and actual scrolling remain covered by the demo's Playwright tests.
 
+## Behavior and architecture
+
+Start with the [behavior contracts](openspec/README.md) and [design rules](docs/engineering/design-principles.md), [behavior matrices](docs/engineering/navigation-behavior.md) and [ADR index](docs/engineering/adr/README.md). OpenSpec describes observable behavior, while an ADR explains a durable architectural choice. Use the [selection rules](openspec/README.md#when-a-change-is-required) to decide whether a separate change is needed. Include the affected IDs and evidence in the PR. Keep unresolved proposals out of consumer usage instructions.
+
 ## Documentation responsibilities
 
 Choose the destination by the reader's question. Review both READMEs for public changes. Update each only when its answer changes. Link to the detailed source instead of duplicating it.

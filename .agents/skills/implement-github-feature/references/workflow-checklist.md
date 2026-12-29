@@ -2,6 +2,11 @@
 
 Apply the [documentation responsibilities](../../../../CONTRIBUTING.md#documentation-responsibilities) during ticket drafting, implementation and release review. For a new or improved public feature, deliver the following together even if the request mentions only code. For fixes and internal changes, document the actual impact and skip unrelated edits. An accurate existing page may stay unchanged when you can identify the passage that already covers the behavior.
 
+## Check the behavior contract
+
+- [ ] Link the [applicable requirements](../../../../openspec/README.md) and the approved scope. Explain any missing coverage or exemption. Check the [design principles](../../../../docs/engineering/design-principles.md) and [ADR criteria](../../../../docs/engineering/adr/README.md).
+- [ ] For changed specifications, run `openspec validate --all --strict --no-interactive` and report the result separately from application checks. Preserve scope decisions and remaining gaps.
+
 ## Review the navigation contract
 
 - [ ] **Ticket draft.** Use the [behavior matrices](../../../../docs/engineering/navigation-behavior.md#review-a-feature-or-improvement) to identify affected IDs, new interactions and guarantees at risk. Surface any product decision with a recommendation and the effects of simpler or narrower options.

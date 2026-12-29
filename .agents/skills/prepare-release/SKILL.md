@@ -12,6 +12,7 @@ For version advice, inspect and report only. For preparation, edit and verify lo
 - Check worktree, target commit, branch and available history. Separate local changes from the intended release. Read `projects/ngx-magic-scroll/package.json` and root `CHANGELOG.md`. The workspace is private.
 - Compare reachable version tags, GitHub releases (including prereleases), and `npm view @devzwo/ngx-magic-scroll versions dist-tags --json`. Identify the last published stable version and its exact commit on the target line. For a maintenance branch, compare with that line and check whether publishing would move `latest` backwards.
 - Inspect the full diff and log from that commit to the candidate, including public declarations, runtime behavior, exports, peers, package contents, docs and migrations. Reconcile with Unreleased and merged issues. Exclude open work and reverted changes. Investigate disagreements and missing history. State a provisional recommendation if evidence is unavailable. Resolve discrepancies before finalizing or publishing.
+- Cross-check the [behavior contracts](../../../openspec/README.md) and relevant change records against the actual package diff. Check focus, URL and history effects, timing, interruption and defaults even when signatures match. Exclude proposals and purely retrospective documentation from the version bump. Flag unexplained differences and validate changed OpenSpec artifacts before finalizing. Preserve the existing release checks and publication authorization.
 
 ## Recommend the smallest compatible version
 
@@ -23,9 +24,9 @@ For a stable release such as `1.6.0`, apply these rules.
 - **Minor** (`1.7.0`) for a compatible new capability, optional API or public deprecation.
 - **Patch** (`1.6.1`) for a compatible fix restoring documented behavior.
 - **No package release by default** for internal tooling or site changes with no package impact. 2.0.0 |
-| Compatible new capability, optional API or public deprecation | 1.7.0 |
-| Compatible fix restoring documented behavior | 1.6.1 |
-| Only internal tooling or site changes with no package impact | No package release by default |
+  | Compatible new capability, optional API or public deprecation | 1.7.0 |
+  | Compatible fix restoring documented behavior | 1.6.1 |
+  | Only internal tooling or site changes with no package impact | No package release by default |
 
 Check real consumer impact for packaged documentation and ambiguous fixes. For 0.x follow explicit project policy and explain instability. For an experimental release, derive the target core version first, then choose the next unused prerelease identifier in the intended series. A stable promotion drops the suffix after rechecking the full stable-to-candidate diff. Check existing tags, releases and npm versions. For a new stable line reset lower components to zero. If already prepared, verify the existing candidate instead of incrementing twice. Never overwrite published versions or move existing tags.
 
