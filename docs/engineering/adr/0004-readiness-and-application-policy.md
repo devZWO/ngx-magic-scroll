@@ -1,29 +1,32 @@
 # ADR-0004 · Leave content policy with the application
 
-- Status — Reconstructed
+- Status — Accepted
+- Date — 2026-12-29
 - Related principles — DP-05, DP-08, DP-12
 
 ## Context
 
 A destination is absent. Its data may still be loading, an accordion may be closed, a filter may hide it, or access may have been withdrawn. Each case can produce the same DOM.
 
-## Decision under review
+## Decision
 
 The application decides whether it may fetch, expand or reveal content and when to stop. The library can wait for an eligible measurable element in the region. A ready result describes one moment. Before moving, recheck the application request and resolve the target again.
 
+The library may orchestrate application-provided preparation, including invocation, waiting, cancellation and continuation. The application retains authority over domain decisions, data access, permissions, visibility and fallback behavior. Technical coordination may evolve independently of those decisions.
+
 ## Alternatives and evidence
 
-**Evidence.** [Issue #46](https://github.com/devZWO/ngx-magic-scroll/issues/46) distinguishes readiness of a data source from readiness of an element. [Issue #26](https://github.com/devZWO/ngx-magic-scroll/issues/26) describes application-selected recovery after a missing destination.
+[Issue #46](https://github.com/devZWO/ngx-magic-scroll/issues/46) distinguishes readiness of a data source from readiness of an element. [Issue #26](https://github.com/devZWO/ngx-magic-scroll/issues/26) describes application-selected recovery after a missing destination.
 
-**Retrospective assessment.** A fixed delay fails on slower renders and waits unnecessarily on fast ones. Automatically opening every matching ancestor would impose domain policy and could undo a deliberate user action.
+A fixed delay fails on slower renders and waits unnecessarily on fast ones. Automatically opening every matching ancestor would impose domain policy and could undo a deliberate user action.
 
 ## Consequences
 
-Callers manage cancellation, deadlines and fallback. They can abandon an obsolete wait without an unexpected focus or URL change. The task may remain pending until an appropriate signal arrives.
+For `waitForAnchor()`, callers supply an abort signal and decide on deadlines and fallback. They can abandon an obsolete wait without an unexpected focus or URL change. The task may remain pending until an appropriate signal arrives.
 
 ## Scope and non-decisions
 
-This leaves [target preparation](https://github.com/devZWO/ngx-magic-scroll/issues/28) open. It adds no requirement to load data, relax filters or infer deletion from a timeout.
+The concrete API and behavior for [target preparation](https://github.com/devZWO/ngx-magic-scroll/issues/28) remain open. This decision adds no requirement to load data, relax filters or infer deletion from a timeout.
 
 ## Related material
 
