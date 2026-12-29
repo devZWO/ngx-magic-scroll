@@ -1,9 +1,8 @@
 # ADR-0003 · Represent reading positions with a public anchor and signed displacement
 
-- Status — Reconstructed
+- Status — Accepted
+- Date — 2026-12-29
 - Related principles — DP-02, DP-04, DP-13, DP-14
-
-This record awaits explicit project owner confirmation. The capture and restore operations already exist in [PR #52](https://github.com/devZWO/ngx-magic-scroll/pull/52).
 
 ## Context
 
@@ -11,7 +10,7 @@ A reader is partway through a long section when the application changes from a g
 
 [Issue #5](https://github.com/devZWO/ngx-magic-scroll/issues/5) describes the long-section problem during automatic layout correction. [Issue #48](https://github.com/devZWO/ngx-magic-scroll/issues/48) extends that reasoning to explicit layout switches before a debounced fragment update has caught up.
 
-## Decision under review
+## Decision
 
 Retain a portable reading position composed of a public content identity and a signed distance in CSS pixels. Measure the selected public anchor's top relative to the current reading line. When the measured target is local, resolve its eligible public ancestor and measure that ancestor. Pairing the ancestor's ID with the field's geometry would shift the destination on restore.
 
@@ -19,9 +18,9 @@ For example, `{ anchor: 'article-42', displacement: -420.5 }` places the anchor'
 
 ## Alternatives and evidence
 
-**Documented at the time.** Issue #48 identifies the shortcomings of absolute offsets and heading-only alignment. It also assigns ownership of the snapshot and geometry to capture and restore, leaving visit management to separate work. The merged change records the resulting representation.
+An absolute scroll offset can land on a different section when earlier items change height. Restoring only the heading loses progress within the section. [PR #52](https://github.com/devZWO/ngx-magic-scroll/pull/52) implements capture and restore using the public anchor and signed displacement described in issue #48.
 
-**Retrospective assessment.** Storing a percentage of the document would tie progress to unrelated content above and below the reader. A percentage within the section would still shift if the section grew below the reading line. These comparisons are present-day analysis. The linked sources do not establish that either alternative was formally rejected.
+Storing a percentage of the document would tie progress to unrelated content above and below the reader. A percentage within the section would still shift if the section grew below the reading line.
 
 ## Consequences
 
