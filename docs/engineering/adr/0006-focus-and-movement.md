@@ -1,21 +1,24 @@
 # ADR-0006 · Coordinate keyboard focus independently of movement
 
-- Status — Reconstructed
+- Status — Accepted
+- Date — 2026-12-29
 - Related principles — DP-01, DP-06, DP-10
 
 ## Context
 
 After activation from a keyboard-accessible control, the destination may already be visible. Conversely, repositioning after reflow should not take focus away from an active input.
 
-## Decision under review
+## Decision
 
 Make focus transfer an explicit option for deliberate anchor navigation. Resolve it separately from the decision to scroll. Verify the request and target before delayed transfer. Temporary focusability belongs to the operation and must be cleaned up.
 
+The scroll target, focus recipient and public content identity represent separate responsibilities. They may refer to the same element or to different elements where supported by the applicable contract. Focus transfer must respect the current request, accessibility requirements and subsequent user interaction.
+
 ## Alternatives and evidence
 
-**Evidence.** [Issue #6](https://github.com/devZWO/ngx-magic-scroll/issues/6) requests opt-in focus, including visible targets. [Issue #26](https://github.com/devZWO/ngx-magic-scroll/issues/26) motivates moving the viewport while leaving focus under application control.
+[Issue #6](https://github.com/devZWO/ngx-magic-scroll/issues/6) requests opt-in focus, including visible targets. [Issue #26](https://github.com/devZWO/ngx-magic-scroll/issues/26) motivates moving the viewport while leaving focus under application control.
 
-**Retrospective assessment.** Focusing after every movement disrupts typing and restoration. Tying focus to a true movement result misses already visible targets. Requiring every consumer to coordinate focus duplicates animation and interruption handling.
+Focusing after every movement disrupts typing and restoration. Tying focus to a true movement result misses already visible targets. Requiring every consumer to coordinate focus duplicates animation and interruption handling.
 
 ## Consequences
 
