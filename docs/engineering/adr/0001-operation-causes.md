@@ -1,13 +1,14 @@
 # ADR-0001 · Distinguish movement from publication
 
-- Status — Reconstructed
+- Status — Accepted
+- Date — 2026-12-29
 - Related principles — DP-03, DP-06, DP-11
 
 ## Context
 
 A reader reveals an offscreen control to recover from an unavailable link. The browser emits a scroll event. Publishing the control as a new destination could replace the very link that explains the unavailable state.
 
-## Decision under review
+## Decision
 
 For each operation, identify what triggered it, what it is meant to achieve and which effects it may cause, including delayed effects. Observing a position or publishing a fragment alone cannot initiate navigation. Further effects require an explicit command or a previously enabled policy.
 
@@ -22,9 +23,9 @@ A scroll event can arise in several contexts. The following examples illustrate 
 
 ## Alternatives and evidence
 
-**Evidence.** [Issue #31](https://github.com/devZWO/ngx-magic-scroll/issues/31) reports a fragment overwritten after reveal. [Issue #34](https://github.com/devZWO/ngx-magic-scroll/issues/34) records a nested anchor replacing a deliberate destination after smooth motion.
+[Issue #31](https://github.com/devZWO/ngx-magic-scroll/issues/31) reports a fragment overwritten after reveal. [Issue #34](https://github.com/devZWO/ngx-magic-scroll/issues/34) records a nested anchor replacing a deliberate destination after smooth motion.
 
-**Retrospective assessment.** Deriving intent from the latest fragment loses the distinction between visiting a destination and reporting it. Muting all subsequent scroll events avoids a loop but also hides a later independent gesture.
+Deriving intent from the latest fragment loses the distinction between visiting a destination and reporting it. Muting all subsequent scroll events avoids a loop but also hides a later independent gesture.
 
 ## Consequences
 
