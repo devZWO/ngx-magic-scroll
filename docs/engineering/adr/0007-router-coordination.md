@@ -1,21 +1,24 @@
 # ADR-0007 · Coordinate fragment replacement with the Angular Router
 
-- Status — Reconstructed
+- Status — Accepted
+- Date — 2026-12-29
 - Related principles — DP-03, DP-06, DP-09, DP-11
 
 ## Context
 
 A reader scrolls while a route guard is asking whether to leave. A debounced fragment write that starts another navigation can supersede the guard or overwrite the destination after a redirect.
 
-## Decision under review
+## Decision
 
-Coordinate publication with Router lifecycle. Defer a competing write and reconsider the latest value after settlement. Check the route and activated entry before replacing a fragment. Preserve unrelated current-entry state and query values. Treat history traversal as a visit even if the fragment text repeats.
+Fragment publication is subordinate to an active application navigation. It must not supersede that navigation or its redirects. Deferred publication must be revalidated against the current navigation context before execution. URL equality alone does not establish that two visits are identical.
+
+After the Router settles, check the latest deferred value against the active route and history entry. Respect the destination selected by history traversal even if the fragment repeats. When replacing the current fragment, preserve unrelated entry state and query parameters.
 
 ## Alternatives and evidence
 
-**Evidence.** [Issue #17](https://github.com/devZWO/ngx-magic-scroll/issues/17) records interference with guards and resolvers. [Issue #3](https://github.com/devZWO/ngx-magic-scroll/issues/3) describes subsequent Router navigation. [Router tests](../../../projects/ngx-magic-scroll/src/lib/navigation/navigation.spec.ts) cover cancellation, redirects and repeated fragments.
+[Issue #17](https://github.com/devZWO/ngx-magic-scroll/issues/17) records interference with guards and resolvers. [Issue #3](https://github.com/devZWO/ngx-magic-scroll/issues/3) describes subsequent Router navigation. [Router tests](../../../projects/ngx-magic-scroll/src/lib/navigation/navigation.spec.ts) cover cancellation, redirects and repeated fragments.
 
-**Retrospective assessment.** Writing immediately risks cancelling user navigation. Dropping every deferred value leaves a stale fragment when the guard cancels departure. Comparing URL strings alone cannot distinguish two visits.
+Writing immediately risks cancelling user navigation. Dropping every deferred value leaves a stale fragment when the guard cancels departure. Comparing URL strings alone cannot distinguish two visits.
 
 ## Consequences
 
