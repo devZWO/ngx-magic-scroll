@@ -12,6 +12,7 @@ Read [AGENTS.md](../../../AGENTS.md) and the [feature checklist](../implement-gi
 - Confirm the repository. Read the full issue, relevant comments, linked decisions, related open and closed issues, existing public exports, examples and tests. Check for duplicate work. Preserve accepted decisions and completed items when revising.
 - Identify the consumer, the failing or missing behavior, and the smallest useful result. For a regression include reproduction, actual vs expected result and relevant versions. Check whether a supported Angular or library API already solves it. Explain any gap before proposing new public surface.
 - Keep one coherent outcome per ticket. Split independently useful increments. Use a short parent for a capability, with acceptance and verification in each child. Name the concrete missing result for each blocker. Keep sequencing preferences separate from dependencies and check for redundant edges and cycles.
+- Consult the [behavior contracts](../../../openspec/README.md). Cite affected IDs and classify the work as a change, restoration of an existing guarantee, or internal work. Link an active change when available. Name affected principle and matrix IDs, region, trigger, allowed effects and what must remain unchanged after delayed events. If requirements conflict, describe the trade-off and recommendation for the PO. A ticket draft alone does not authorize creating change files.
 
 ## Draft the issue
 
