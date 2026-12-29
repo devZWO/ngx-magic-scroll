@@ -1,0 +1,18 @@
+schema: spec-driven
+
+context: |
+  ngx-magic-scroll is an Angular library. Use English and public imports from @devzwo/ngx-magic-scroll.
+  Read openspec/README.md and AGENTS.md before drafting. Preserve stable requirement IDs.
+  Review docs/engineering/design-principles.md and docs/engineering/navigation-behavior.md. Separate causes, permitted effects, region ownership, cancellation and recovery.
+  Keep consumer-specific details out of requirements. Record unresolved product decisions explicitly.
+
+rules:
+  proposal:
+    - Identify affected requirements, observable behavior, compatibility and the smallest useful scope.
+  specs:
+    - Include an observable success case and relevant negative or interaction scenarios.
+    - Consider user interruption, delayed effects and the next independent action.
+  design:
+    - Explain ownership, alternatives and migration impact. Check whether a separate ADR is required.
+  tasks:
+    - Include applicable demo, tests, API documentation, consumer guidance, AI guidance, release notes and verification.
