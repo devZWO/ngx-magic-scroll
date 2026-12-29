@@ -9,7 +9,16 @@ A reader reveals an offscreen control to recover from an unavailable link. The b
 
 ## Decision under review
 
-Classify work by what initiated it. Measurement can update a live anchor. A permitted publication records a position. A link can request movement. Restoration consumes an existing destination. Layout correction preserves reading context. Only an enabled policy or an explicit command may start another effect.
+For each operation, identify what triggered it, what it is meant to achieve and which effects it may cause, including delayed effects. Observing a position or publishing a fragment alone cannot initiate navigation. Further effects require an explicit command or a previously enabled policy.
+
+A scroll event can arise in several contexts. The following examples illustrate the different intents.
+
+- **Measurement** updates the live reading position.
+- **Publication** records a public position in the URL when permitted.
+- **Navigation** moves toward a requested destination.
+- **Restoration** returns to an existing destination or reading position.
+- **Layout correction** preserves the reading context as geometry changes.
+- **Reveal** brings a control into view when needed. A scroll event caused by `reveal()` may prompt measurement, but the operation leaves focus, the URL, history and public restoration status unchanged.
 
 ## Alternatives and evidence
 
@@ -21,9 +30,15 @@ Classify work by what initiated it. Measurement can update a live anchor. A perm
 
 Each operation needs an explicit set of effects and a point at which measurement or publication resumes. Consumers can reveal recovery UI without losing the link. Verify the first independent scroll as well as the absence of an immediate write.
 
+## Extending this decision
+
+The examples are open-ended. As new use cases arise, extend this record with additional causes, intents, operations, perspectives, strategies and consequences. For each addition, explain which effects the user expects and which would interfere with other operations. A new example does not by itself authorize a new effect.
+
+Date clarifications in place. If a proposal changes the decision itself, follow the [ADR review process](README.md#adr-review-and-acceptance) and link the replacement decision in both directions.
+
 ## Scope and non-decisions
 
-Router scheduling belongs to [ADR-0007](0007-router-coordination.md). No public classification API is selected here.
+Router scheduling belongs to [ADR-0007](0007-router-coordination.md). This decision leaves both the internal representation and any public classification API open.
 
 ## Related material
 
