@@ -1,21 +1,24 @@
 # ADR-0005 · Limit authority to the lifetime of a request
 
-- Status — Reconstructed
+- Status — Accepted
+- Date — 2026-12-29
 - Related principles — DP-01, DP-07, DP-12
 
 ## Context
 
 A new destination can arrive while a scroll animation, observer or rendering callback for a previous one is still queued. A valid older restore can also be interrupted accidentally by a malformed replacement.
 
-## Decision under review
+## Decision
 
-Check eligibility before replacing work. Keep cancellation scoped to the operation and region. Recheck ownership before each delayed effect. Once cancelled or superseded, a request may report its outcome and release its own resources. Prevent its callbacks from moving, publishing, focusing or cancelling a successor.
+A newer request supersedes existing work only when it is eligible to compete for the same effect within the relevant context and has precedence under the applicable policy. Independent operations may continue concurrently. Cancellation ends a request's authority to produce further effects without implicitly reversing effects that have already occurred.
+
+Keep cancellation scoped to the operation and region. Recheck ownership before each delayed effect. Once cancelled or superseded, a request may report its outcome and release its own resources. Prevent its callbacks from moving, publishing, focusing or cancelling a successor.
 
 ## Alternatives and evidence
 
-**Evidence.** [Issue #2](https://github.com/devZWO/ngx-magic-scroll/issues/2) identifies late restoration after user movement. [Issue #46](https://github.com/devZWO/ngx-magic-scroll/issues/46) describes wait replacement. The [facade cases](../../../projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts) distinguish pre-aborted input from an admitted replacement.
+[Issue #2](https://github.com/devZWO/ngx-magic-scroll/issues/2) identifies late restoration after user movement. [Issue #46](https://github.com/devZWO/ngx-magic-scroll/issues/46) describes wait replacement. The [facade cases](../../../projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts) distinguish pre-aborted input from an admitted replacement.
 
-**Retrospective assessment.** Global last-call-wins cancels independent waits. Checking once at registration leaves a race after cancellation. A single global busy flag also hides interaction in other regions.
+Global last-call-wins cancels independent waits. Checking once at registration leaves a race after cancellation. A single global busy flag also hides interaction in other regions.
 
 ## Consequences
 
