@@ -27,7 +27,9 @@
     "docs:build": "pnpm --filter docs build && node scripts/generate-docs-markdown.mjs",
     "docs:preview": "pnpm --filter docs preview",
     "package:check": "pnpm run lib:build && pnpm run docs:build && pnpm --dir dist/ngx-magic-scroll pack --dry-run && node scripts/validate-docs-and-package.mjs",
-    "release:check": "pnpm run lint && pnpm run test:ci && pnpm run build && pnpm run recipes:check && pnpm run e2e:all && pnpm run package:check",
+    "contracts:check": "node scripts/check-contracts.mjs",
+    "contracts:test": "vitest run --config scripts/contracts.vitest.config.mjs",
+    "release:check": "pnpm run lint && pnpm run contracts:check && pnpm run contracts:test && pnpm run test:ci && pnpm run build && pnpm run recipes:check && pnpm run e2e:all && pnpm run package:check",
     "recipes:check": "pnpm run lib:build && node scripts/check-recipes.mjs"
   },
   "private": true,
@@ -50,6 +52,7 @@
     "@angular/compiler-cli": "^22.2.0",
     "@axe-core/playwright": "^4.14.1",
     "@eslint/js": "^10.0.1",
+    "@fission-ai/openspec": "2.3.0",
     "@ngrx/signals": "22.0.1",
     "@playwright/test": "^1.63.0",
     "@tanstack/angular-query-experimental": "5.101.0",
@@ -57,12 +60,15 @@
     "@vitest/coverage-v8": "^5.0.0",
     "angular-eslint": "^22.0.0",
     "eslint": "^10.3.0",
+    "github-slugger": "2.0.0",
     "jsdom": "^30.0.0",
+    "markdown-it": "14.3.2",
     "ng-packagr": "^22.2.0",
     "prettier": "^3.8.1",
     "typescript": "~6.0.2",
     "typescript-eslint": "^8.59.2",
-    "vitest": "^5.0.0"
+    "vitest": "^5.0.0",
+    "yaml": "2.9.1"
   },
   "license": "MIT",
   "engines": {

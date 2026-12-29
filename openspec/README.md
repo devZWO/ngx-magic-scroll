@@ -34,4 +34,4 @@ Accepted requirements describe behavior. Existing public guarantees still apply 
 
 ## Validation
 
-Use the OpenSpec CLI from the repository root. This baseline was prepared with `@fission-ai/openspec` 2.3.0. A one-off check is `pnpm dlx @fission-ai/openspec@2.3.0 validate --all --strict --no-interactive`. With the CLI installed, use `openspec list --specs`, `openspec new change <name>` for an agreed change and `openspec validate --all --strict --no-interactive` for the whole workspace. Validation checks structure. Report behavioral checks separately.
+After installing the locked development dependencies, run `pnpm run contracts:check` from the repository root. It uses the pinned local OpenSpec CLI and checks the capability inventory and repository references. Use the local CLI for `openspec list --specs` and `openspec new change <name>` for an agreed change. See [contract checks in the contributor guide](../CONTRIBUTING.md#contract-checks) for failure recovery and limitations. Report behavioral checks separately.

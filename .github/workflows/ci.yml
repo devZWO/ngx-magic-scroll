@@ -37,6 +37,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      - run: pnpm run contracts:check
+      - run: pnpm run contracts:test
 
   test:
     runs-on: ubuntu-latest
