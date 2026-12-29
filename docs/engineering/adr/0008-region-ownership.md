@@ -30,4 +30,4 @@ This decision leaves the strategy for resolving competing movements on a shared 
 
 ## Related material
 
-[REG-02](../../../openspec/specs/regional-lifecycle/spec.md#requirement-reg-02-independent-wait-slots), [REG-03](../../../openspec/specs/regional-lifecycle/spec.md#requirement-reg-03-region-lifetime), [POS-01](../../../openspec/specs/reading-position/spec.md#requirement-pos-01-snapshot-identity). See [matrix rows INT-12, INT-18, DST-04](../navigation-behavior.md), the [design principles](../design-principles.md) and the [ADR index](README.md).
+[REG-02](../../../openspec/specs/regional-lifecycle/spec.md#requirement-reg-02-independent-wait-slots), [REG-03](../../../openspec/specs/regional-lifecycle/spec.md#requirement-reg-03-region-lifetime), [POS-01](../../../openspec/specs/reading-position/spec.md#requirement-pos-01-snapshot-identity). See [matrix rows INT-12, INT-13, INT-18](../navigation-behavior.md), the [design principles](../design-principles.md) and the [ADR index](README.md).
