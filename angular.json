@@ -88,6 +88,10 @@
               ],
               "outputHashing": "all"
             },
+            "history-tests": {
+              "browser": "projects/demo/e2e/history-app/main.ts",
+              "tsConfig": "projects/demo/e2e/history-app/tsconfig.json"
+            },
             "development": {
               "optimization": false,
               "extractLicenses": false,
@@ -108,6 +112,10 @@
             },
             "development": {
               "buildTarget": "demo:build:development"
+            },
+            "history-tests": {
+              "buildTarget": "demo:build:development,history-tests",
+              "port": 4211
             }
           },
           "defaultConfiguration": "development"

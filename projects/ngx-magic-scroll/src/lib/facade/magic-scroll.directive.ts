@@ -443,7 +443,7 @@ export class MagicScrollDirective {
   private historyVisit?: HistoryPositionVisit;
   private historyOverride?: HistoryPositionVisit['requestId'];
   private historyCaptureBlocked = false;
-  private historyBrowserFragment = false;
+  private deferredHistoryDestination?: { target: string | null; browserFragment: boolean };
   private readonly historyFallbackRevision = signal(0);
   private readonly historyAnchor = signal<string | null>(null);
   private readonly historyDataReady = computed(() => readScrollSource(this.scrollSource()).ready);
@@ -468,7 +468,9 @@ export class MagicScrollDirective {
     router.events?.pipe(takeUntilDestroyed(destroyRef)).subscribe((event) => {
       if (event instanceof NavigationStart) {
         if (isLibraryNavigation(this.currentNavigation())) return;
-        this.historyBrowserFragment = false;
+        this.deferredHistoryDestination = undefined;
+        if (this.historyRegion && event.navigationTrigger === 'popstate')
+          this.discardPendingPublication();
         this.positionRestore?.cancel();
         this.nativeCompletionScroll = undefined;
         if (!this.pendingReset()) return;
@@ -511,7 +513,7 @@ export class MagicScrollDirective {
           target !== previous &&
           router.serializeUrl(before) === router.serializeUrl(after);
         if (nav.trigger === 'popstate' && this.historyRegion) {
-          this.historyBrowserFragment = browserFragment;
+          this.deferredHistoryDestination = { target, browserFragment };
         } else {
           this.prepareRouteDestination(target, browserFragment);
         }
@@ -871,7 +873,14 @@ export class MagicScrollDirective {
       }
     }
     const region = this.historyRegion;
-    if (!region) return false;
+    // NavigationEnd can still see the source options of a reused view. Consume
+    // the deferred destination once, after Angular has bound the destination.
+    const deferred = this.deferredHistoryDestination;
+    this.deferredHistoryDestination = undefined;
+    if (!region) {
+      if (deferred) this.prepareRouteDestination(deferred.target, deferred.browserFragment);
+      return false;
+    }
     region.coordinator.ensureEntry();
     const visit = region.coordinator.visit();
     if (!visit) return true;
@@ -880,6 +889,14 @@ export class MagicScrollDirective {
     if (this.historyVisit !== visit) {
       this.historyAnchor.set(null);
       this.historyVisit = visit;
+      if (visit.continuation) {
+        // Observe future data changes without treating this continuation as one.
+        const ready = readScrollSource(this.scrollSource()).ready;
+        if (ready && !this.historyCaptureBlocked && this.canCaptureHistory()) {
+          region.registration.record(untracked(() => this.capturePosition()));
+        }
+        return true;
+      }
       this.historyCaptureBlocked = false;
       if (visit.traversal) {
         this.historyCaptureBlocked = true;
@@ -890,8 +907,7 @@ export class MagicScrollDirective {
         }
         const snapshot = region.registration.snapshot(visit);
         const fragment = this.route.snapshot.fragment;
-        const browserFragment = this.historyBrowserFragment;
-        this.historyBrowserFragment = false;
+        const browserFragment = deferred?.browserFragment ?? false;
         if (!snapshot) {
           this.historyCaptureBlocked = false;
           this.prepareRouteDestination(fragment, browserFragment);
@@ -2492,6 +2508,11 @@ export class MagicScrollDirective {
         return;
       }
       this.revealScroll = undefined;
+    }
+    // A newer scroll can invalidate an already deferred spy value before its
+    // own debounce fires. Keep intentional commands and let the new sample win.
+    if (event && this.historyRegion && !this.historyRegion.coordinator.visit()) {
+      this.discardPendingPublication();
     }
     if (event && this.historyRegion?.registration.unique() && this.canCaptureHistory()) {
       this.historyCaptureBlocked = false;

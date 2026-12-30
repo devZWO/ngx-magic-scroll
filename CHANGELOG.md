@@ -11,6 +11,10 @@
 - Add a typed [wait-for-anchor recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/wait-for-anchor/) and a delayed-render Material Drawer demo flow.
 - Add `capturePosition()` and abortable `restorePosition()` for JSON reading-position snapshots in the same region across app-controlled layout changes. Restore preserves the signed public-anchor distance or clamps to the nearest scroll limit without moving focus or writing URL/history. The [layout-switch recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/reading-position/) and Responsive Grid demo cover the workflow (#48).
 
+### Integrating reading history (#27)
+
+No migration is required when `historyPosition` is off. When enabling it, assign one owner per scrollport, bind `scrollSource` to usable data and retire any competing Back/Forward scroll handler for that region. A rejected departure resumes tracking without replaying a fragment. Angular still controls history rollback. Review the [integration and migration notes](https://devzwo.github.io/ngx-magic-scroll/recipes/history-reading-position/#integrating-with-the-router) for overlapping restoration, guard cancellation and browser defaults.
+
 ## Release v1.6.0 (2026-12-23)
 
 ### Features

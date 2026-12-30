@@ -8,7 +8,7 @@
 
 - [ ] 2.1 Verify disabled and inherited options, blank and duplicate keys, separate scrollports, recreated regions and responsive rebinding. Account for simultaneous registrations without picking a winner by timing.
 - [ ] 2.2 Verify equal URLs with different offsets, copied state on a new visit, reload, malformed metadata, passive replacement, immediate Back and disabled publication. Preserve queries, history length and unrelated state.
-- [ ] 2.3 Cover destination opt-out on a reused directive, including ordinary restoration exactly once.
+- [x] 2.3 Cover destination opt-out on a reused directive, including ordinary restoration exactly once.
 - [x] 2.3a Verify regional input and successful explicit scrolling between popstate and Router activation for NavigationEnd and same-URL skips. Preserve interruption across a trailing hashchange and allow the next traversal. Verify that a standalone hashchange leaves capture active.
 - [x] 2.4 Reject malformed and pre-aborted replacements during an active history restore without displacing it. Admit a valid replacement. Distinguish cancellation from unavailable data. Check partial movement, interruption, queued frames and the next independent scroll.
 
@@ -23,10 +23,10 @@
 
 ## 4. Continuation and rollback
 
-- [ ] 4.1 Exercise replace and computed cancellation with deferred and eager URL updates in targeted Router integration tests. Include actual loss of metadata, navigation error, repeated rejections, redirects, supersession, genuine traversal during recovery, unmatched hash change and skipped same-URL navigation.
-- [ ] 4.2 Run real guard journeys with PathLocationStrategy under replace/deferred and computed/deferred. Retain HashLocationStrategy coverage. Exercise both rejected Back and Forward. Inspect temporary and settled entries for independent positions and foreign state, including concurrent edits.
-- [ ] 4.3 Start within B. Reject an imperative departure with a pending spy update. Distinguish Router effects from library effects throughout. Verify no library jump, focus transfer, extra entry, stale publication or fragment replay. Scroll to C, leave successfully and return to C at the new displacement.
-- [ ] 4.4 Cover a temporarily unmeasurable region, safe reassociation, failed history writes and recovery on the next visit. Recheck stale debounce callbacks after teardown. Synchronize on events and readiness without fixed sleeps.
+- [x] 4.1 Exercise replace and computed cancellation with deferred and eager URL updates in targeted Router integration tests. Include actual loss of metadata, navigation error, repeated rejections, redirects, supersession, genuine traversal during recovery, unmatched hash change and skipped same-URL navigation.
+- [x] 4.2 Run real guard journeys with PathLocationStrategy under replace/deferred and computed/deferred. Retain HashLocationStrategy coverage. Exercise both rejected Back and Forward. Inspect temporary and settled entries for independent positions and foreign state, including concurrent edits.
+- [x] 4.3 Start within B. Reject an imperative departure with a pending spy update. Distinguish Router effects from library effects throughout. Verify no library jump, focus transfer, extra entry, stale publication or fragment replay. Scroll to C, leave successfully and return to C at the new displacement.
+- [x] 4.4 Cover a temporarily unmeasurable region, safe reassociation, failed history writes and recovery on the next visit. Recheck stale debounce callbacks after teardown. Synchronize on events and readiness without fixed sleeps.
 
 ## 5. Delivery
 

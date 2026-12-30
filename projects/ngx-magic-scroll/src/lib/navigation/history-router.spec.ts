@@ -1,0 +1,218 @@
+import { BrowserPlatformLocation, Location, PlatformLocation } from '@angular/common';
+import { TestBed } from '@angular/core/testing';
+import {
+  NavigationSkipped,
+  NavigationEnd,
+  provideRouter,
+  Router,
+  withRouterConfig,
+  type RouterConfigOptions,
+} from '@angular/router';
+import { filter, firstValueFrom, Subject } from 'rxjs';
+import { afterEach, expect, it, vi } from 'vitest';
+import { HISTORY_POSITION_COORDINATOR } from './history-position-coordinator';
+
+const key = '__ngx_magic_scroll_position';
+const reading = { anchor: 'chapter', displacement: -85 };
+
+// Keep Angular's actual state manager and browser writes. TestBed normally supplies
+// a mock platform location backed by a different history than the directive sees.
+async function setup(config: RouterConfigOptions) {
+  const guard = new Subject<boolean>();
+  const started = new Subject<void>();
+  TestBed.configureTestingModule({
+    providers: [
+      { provide: PlatformLocation, useClass: BrowserPlatformLocation },
+      provideRouter(
+        [
+          { path: 'source', children: [] },
+          { path: 'winner', children: [] },
+          { path: 'reject', children: [], canActivate: [() => false] },
+          {
+            path: 'error',
+            children: [],
+            canActivate: [
+              () => {
+                throw Error('guard error');
+              },
+            ],
+          },
+          { path: 'redirect', children: [], canActivate: [() => router.parseUrl('/winner')] },
+          {
+            path: 'wait',
+            children: [],
+            canActivate: [
+              () => {
+                started.next();
+                return guard;
+              },
+            ],
+          },
+        ],
+        withRouterConfig(config),
+      ),
+    ],
+  });
+  const router = TestBed.inject(Router);
+  router.setUpLocationChangeListener();
+  await router.navigateByUrl('/source#chapter', {
+    replaceUrl: true,
+    state: { old: 'application' },
+  });
+  const coordinator = TestBed.inject(HISTORY_POSITION_COORDINATOR)!;
+  const capture = vi.fn<() => typeof reading | null>(() => reading);
+  const region = coordinator.register('reading', capture);
+  return { router, coordinator, capture, region, started };
+}
+
+afterEach(() => {
+  TestBed.resetTestingModule();
+  vi.restoreAllMocks();
+  history.replaceState(null, '', '/');
+});
+
+it.each([
+  ['replace', 'deferred'],
+  ['replace', 'eager'],
+  ['computed', 'deferred'],
+  ['computed', 'eager'],
+] as const)(
+  'continues after rejected departure with %s and %s',
+  async (canceledNavigationResolution, urlUpdateStrategy) => {
+    const { router, coordinator } = await setup({
+      canceledNavigationResolution,
+      urlUpdateStrategy,
+    });
+    const id = coordinator.visit()!.entry;
+    const computed = canceledNavigationResolution === 'computed';
+    const eager = urlUpdateStrategy === 'eager';
+    const rollback =
+      computed && eager
+        ? firstValueFrom(router.events.pipe(filter((e) => e instanceof NavigationSkipped)))
+        : undefined;
+    const replace = vi.spyOn(history, 'replaceState');
+    expect(await router.navigateByUrl('/reject')).toBe(false);
+    if (rollback) {
+      expect(coordinator.visit()).toBeUndefined();
+      expect(history.state[key]).toBeUndefined();
+      await rollback;
+    }
+    if (!computed) {
+      expect(replace.mock.calls.some(([state]) => state.navigationId && !state[key])).toBe(true);
+      expect(history.state.old).toBeUndefined();
+    }
+    coordinator.ensureEntry();
+    expect(coordinator.visit()?.traversal).toBe(false);
+    expect(coordinator.visit()?.entry).toBeDefined();
+    if (computed || !eager) {
+      expect(history.state[key].id).toBe(id);
+      expect(history.state[key].positions.reading).toEqual(reading);
+    } else {
+      expect(history.state[key].id).not.toBe(id);
+    }
+    expect(router.url).toBe('/source#chapter');
+  },
+);
+
+it('retains the last good measurement across errors and repeated rejections', async () => {
+  const { router, coordinator, capture } = await setup({});
+  const id = coordinator.visit()!.entry;
+  await expect(router.navigateByUrl('/error')).rejects.toThrow('guard error');
+  capture.mockReturnValue(null);
+  for (let i = 0; i < 2; i++) {
+    expect(await router.navigateByUrl('/reject')).toBe(false);
+    expect(history.state[key]).toMatchObject({ id, positions: { reading } });
+  }
+});
+
+it('merges owned metadata into the latest state after the Router replaces state', async () => {
+  const { router, coordinator } = await setup({});
+  const id = coordinator.visit()!.entry;
+  const unsubscribe = TestBed.inject(Location).onUrlChange(() => {
+    history.replaceState({ ...history.state, concurrent: 'keep' }, '');
+  });
+  await router.navigateByUrl('/reject');
+  unsubscribe();
+  expect(history.state).toMatchObject({
+    concurrent: 'keep',
+    [key]: { id, positions: { reading } },
+  });
+  expect(history.state.old).toBeUndefined();
+});
+
+it.each(['redirect', 'supersession'])(
+  'lets the winning navigation settle after %s',
+  async (kind) => {
+    const { router, coordinator, started } = await setup({});
+    const id = coordinator.visit()!.entry;
+    if (kind === 'redirect') await router.navigateByUrl('/redirect');
+    else {
+      const pending = firstValueFrom(started);
+      const old = router.navigateByUrl('/wait');
+      await pending;
+      await router.navigateByUrl('/winner');
+      expect(await old).toBe(false);
+    }
+    coordinator.ensureEntry();
+    expect(router.url).toBe('/winner');
+    expect(history.state[key].id).not.toBe(id);
+    expect(history.state[key].positions).toEqual({});
+  },
+);
+
+it('recovers a computed return from its Router id when the source namespace was lost', async () => {
+  const { router, coordinator } = await setup({
+    canceledNavigationResolution: 'computed',
+    urlUpdateStrategy: 'eager',
+  });
+  const id = coordinator.visit()!.entry;
+  const state = { ...history.state };
+  delete state[key];
+  history.replaceState(state, '');
+  const settled = firstValueFrom(router.events.pipe(filter((e) => e instanceof NavigationSkipped)));
+  await router.navigateByUrl('/reject');
+  await settled;
+  expect(coordinator.visit()?.continuation).toBe(true);
+  expect(history.state[key].id).toBe(id);
+});
+
+it('does not swallow a genuine traversal to a third entry during compensation', async () => {
+  const { router, coordinator, region } = await setup({
+    canceledNavigationResolution: 'computed',
+    urlUpdateStrategy: 'eager',
+  });
+  await router.navigateByUrl('/winner');
+  coordinator.ensureEntry();
+  const winner = history.state;
+  await router.navigateByUrl('/source#chapter');
+  coordinator.ensureEntry();
+  // Hold the Router's asynchronous history.go until a different user action wins.
+  const go = vi.spyOn(TestBed.inject(Location), 'historyGo').mockImplementation(() => undefined);
+  await router.navigateByUrl('/reject');
+  expect(go).toHaveBeenCalledOnce();
+  expect(coordinator.visit()).toBeUndefined();
+  region.record(reading);
+  expect(history.state[key]).toBeUndefined();
+  const settled = firstValueFrom(router.events.pipe(filter((e) => e instanceof NavigationEnd)));
+  history.replaceState(winner, '', '/winner');
+  window.dispatchEvent(new PopStateEvent('popstate', { state: winner }));
+  await settled;
+  expect(coordinator.visit()).toMatchObject({ traversal: true, entry: winner[key].id });
+});
+
+it('degrades after a rejected repair and can capture on the next visit', async () => {
+  const { router, coordinator } = await setup({});
+  const original = history.replaceState.bind(history);
+  const replace = vi.spyOn(history, 'replaceState').mockImplementation((state, title, url) => {
+    if (state[key]) throw Error('unavailable');
+    original(state, title, url);
+  });
+  await router.navigateByUrl('/reject');
+  coordinator.ensureEntry();
+  expect(coordinator.visit()).toMatchObject({ traversal: false, entry: undefined });
+  replace.mockRestore();
+  await router.navigateByUrl('/winner');
+  coordinator.ensureEntry();
+  expect(history.state[key].id).toBeDefined();
+  expect(history.state[key].positions).toEqual({});
+});

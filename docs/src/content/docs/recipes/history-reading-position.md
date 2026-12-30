@@ -95,6 +95,21 @@ A source with `null` or `undefined` data also waits. An empty array is ready but
 
 A later refresh does not replay a completed history request. Ordinary position preservation follows its own settings. An explicit `restorePosition()` can still position a measurable target while the source is loading.
 
+### Integrating with the Router
+
+Existing applications can leave `historyPosition` disabled. To migrate a region, assign one automatic owner per physical scrollport, including when a responsive layout makes two regions share one container. Remove any application callback that replays the same position on Back or Forward. Keep application state, data loading and guard decisions in the application. An opted-out region still follows ordinary fragment handling, including on a reused component.
+
+Angular controls the result of a rejected departure. MagicScroll keeps the current view in place, resumes eligible measurement after settlement and does not issue a compensating navigation. It can repair its own metadata when it can identify the source. It never restores a saved copy of the entire application state.
+
+| Router cancellation policy | Integration consequence                                                                                                                                                                      |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `replace`                  | Angular can replace the current entry and drop custom state. A rejected browser traversal can leave the source view in a different history slot. That slot starts with its own progress.     |
+| `computed`                 | Angular can traverse back to the source asynchronously. Avoid writing state into the temporary destination. Returning to the source continues the view without replaying the saved position. |
+
+Keep important application data outside history state if it must survive Router replacement. When storage is unavailable or ownership cannot be confirmed, do not rely on an earlier displacement. A later eligible visit can record progress again.
+
+Test with your actual routing strategy and supported browsers. Native history traversal can reposition a nested scrollport or clear focus independently of JavaScript. MagicScroll leaves `history.scrollRestoration` unchanged. Check browser effects separately before changing an application-wide policy.
+
 ### What to expect
 
 - Only browser Back/Forward replays the saved displacement. New navigations (even to the same URL), reloads and shared links use the public fragment. The library does not change the history length, query, other application state, or global scroll-restoration settings when saving.

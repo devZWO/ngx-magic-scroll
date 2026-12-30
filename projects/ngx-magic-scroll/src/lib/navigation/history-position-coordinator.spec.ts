@@ -330,6 +330,21 @@ describe('history position entry coordination', () => {
     expect(coordinator.visit()?.traversal).toBe(true);
   });
 
+  it('does not import a displaced position when a skipped traversal settles on a different state', () => {
+    const { coordinator, start, end, browser, next, events } = fixture();
+    const section = coordinator.register('section', () => first);
+    start(2);
+    const a = history.state;
+    history.replaceState({ navigationId: 2 }, '');
+    end(2);
+    browser.next({ url, pop: true, type: 'popstate', state: a });
+    next(3, 'popstate', { state: a });
+    events.next(new NavigationSkipped(3, url, '', NavigationSkippedCode.IgnoredSameUrlNavigation));
+    coordinator.ensureEntry();
+    expect(section.snapshot(coordinator.visit()!)).toBeUndefined();
+    expect(coordinator.visit()?.entry).not.toBe(a[key].id);
+  });
+
   it('settles private replacements that fail or skip, then flushes pending changes', () => {
     const { coordinator, next, events } = fixture();
     const section = coordinator.register('section', () => null);
@@ -402,5 +417,17 @@ describe('history position entry coordination', () => {
     end(2);
     pop(3, entry);
     expect(section.snapshot(coordinator.visit()!)).toEqual(first);
+  });
+
+  it('does not write through an already queued capture callback after teardown', () => {
+    const { coordinator } = fixture();
+    const region = coordinator.register('reading', () => null);
+    const timer = vi.spyOn(window, 'setTimeout');
+    region.record(first);
+    const queued = timer.mock.calls.at(-1)![0] as () => void;
+    TestBed.resetTestingModule();
+    const replace = vi.spyOn(history, 'replaceState');
+    queued();
+    expect(replace).not.toHaveBeenCalled();
   });
 });

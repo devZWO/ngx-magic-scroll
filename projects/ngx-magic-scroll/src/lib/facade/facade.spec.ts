@@ -732,6 +732,92 @@ describe('restorePosition', () => {
       release();
     });
 
+    it('replays the deferred fragment once when a reused destination opts out', async () => {
+      const { host, depart, pop, render, scroll, container } = historyFixture();
+      const entry = depart(2);
+      container.scrollTop = 0;
+      const loading = signal(true);
+      pop(entry, 3, false, {
+        beforeActivation: () => {
+          host.options.update((options) => ({ ...options, historyPosition: false }));
+          host.source.set({ data: () => [], isLoading: loading });
+        },
+      });
+      await frames();
+      expect(scroll.scroll).not.toHaveBeenCalled();
+      loading.set(false);
+      render();
+      await frames();
+      render();
+      expect(scroll.scroll).toHaveBeenCalledExactlyOnceWith(
+        'item-1',
+        expect.objectContaining({ behavior: 'instant' }),
+      );
+      expect(container.scrollTo).not.toHaveBeenCalled();
+      expect(history.state).toEqual(entry);
+    });
+
+    it.each(['ready', 'loading', 'interrupted'])(
+      'resumes capture after guard rejection when %s',
+      async (mode) => {
+        const { container, host, render, router, scroll, region, depart, pop, hide } =
+          historyFixture();
+        if (mode === 'interrupted') {
+          const saved = depart(2);
+          hide();
+          pop(saved);
+          region.dispatchEvent(new Event('wheel', { bubbles: true }));
+          await frames();
+        }
+        if (mode === 'loading') host.source.set(undefined);
+        render();
+        router.setNavigation({}, 'imperative', 4);
+        router.events.next(new NavigationStart(4, '/other', 'imperative'));
+        container.scrollTop = 168;
+        router.events.next(new NavigationCancel(4, '/other', 'guard rejected'));
+        router.finishNavigation();
+        render();
+        await frames();
+        vi.advanceTimersByTime(400);
+        expect(scroll.scroll).not.toHaveBeenCalled();
+        expect(container.scrollTo).not.toHaveBeenCalled();
+        expect(history.state[privateStateKey].positions.document.displacement).toBe(
+          mode === 'ready' ? -18 : -30,
+        );
+      },
+    );
+
+    it.each(['unchanged', 'superseded'])(
+      'revalidates a %s spy update when a guard rejects departure',
+      async (mode) => {
+        const { release, router, render, container, host, region } = historyFixture();
+        region.querySelector<HTMLElement>('#item-1')!.getBoundingClientRect = () =>
+          rect(110 - container.scrollTop);
+        release();
+        router.setNavigation({}, 'imperative', 2);
+        router.events.next(new NavigationStart(2, '/other', 'imperative'));
+        container.dispatchEvent(new Event('scroll'));
+        vi.advanceTimersByTime(1200);
+        render();
+        expect(host.scroll().liveAnchor()).toBe('item-2');
+        expect(router.navigateByUrl).not.toHaveBeenCalled();
+        if (mode === 'superseded') {
+          // The new reading position has not passed debounce yet.
+          container.scrollTop = 0;
+          container.dispatchEvent(new Event('scroll'));
+          expect(host.scroll().liveAnchor()).toBe('item-1');
+        }
+        router.events.next(new NavigationCancel(2, '/other', 'guard rejected'));
+        router.finishNavigation();
+        await Promise.resolve();
+        render();
+        vi.advanceTimersByTime(1200);
+        render();
+        expect(router.navigateByUrl).toHaveBeenCalledTimes(mode === 'unchanged' ? 1 : 0);
+        expect(container.scrollTo).not.toHaveBeenCalled();
+      },
+    );
+
     it('uses fragment navigation for blank keys and missing snapshots', () => {
       const { host, render, scroll, pop, release } = historyFixture();
       pop({ navigationId: 9 });

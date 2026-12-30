@@ -9,6 +9,7 @@ import {
   NavigationSkippedCode,
   NavigationStart,
   Router,
+  ROUTER_CONFIGURATION,
 } from '@angular/router';
 import type { MagicScrollPosition } from '../facade/magic-scroll.directive';
 import { isLibraryNavigation } from './linked-route-fragment';
@@ -28,6 +29,7 @@ export interface HistoryPositionVisit {
   /** Stable across the browser notification, Router activation and entry allocation. */
   readonly requestId: symbol | number;
   readonly traversal: boolean;
+  readonly continuation: boolean;
   readonly signal: AbortSignal;
 }
 
@@ -65,6 +67,10 @@ export const HISTORY_POSITION_COORDINATOR = new InjectionToken('History position
 function createCoordinator(view: Window, router: Router, location: Location, destroy: DestroyRef) {
   // A reload starts a new document lifetime, even when the browser keeps its history.state.
   const documentId = `${Date.now()}-${Math.random()}`;
+  const config = inject(ROUTER_CONFIGURATION, { optional: true });
+  // Retain only our namespace. The Router can replace the source state on rejection.
+  let source: Entry | undefined;
+  let returningTo: number | undefined;
   let lastId = 0;
   let timer: number | undefined;
   let fragmentReplacement: number | undefined;
@@ -130,7 +136,11 @@ function createCoordinator(view: Window, router: Router, location: Location, des
     // Keep the unflushed measurement in memory under the source id, never under the destination.
     if (!state || entry?.id !== id) return;
     const positions = { ...entry.positions, ...Object.fromEntries(snapshots) };
-    if (write(state, { ...entry, positions })) pending.delete(id);
+    const updated = { ...entry, positions };
+    if (write(state, updated)) {
+      source = updated;
+      pending.delete(id);
+    }
   }
 
   function record(key: string, value: MagicScrollPosition | null): void {
@@ -149,12 +159,20 @@ function createCoordinator(view: Window, router: Router, location: Location, des
   }
 
   function activate(
-    traversal: boolean,
+    kind: 'new' | 'traversal' | 'continuation',
     existing?: Entry,
     requestId: HistoryPositionVisit['requestId'] = Symbol(),
   ): void {
     controller = new AbortController();
-    active = { entry: existing?.id, traversal, requestId, signal: controller.signal };
+    source = existing;
+    returningTo = undefined;
+    active = {
+      entry: existing?.id,
+      traversal: kind === 'traversal',
+      continuation: kind === 'continuation',
+      requestId,
+      signal: controller.signal,
+    };
     visit.set(active);
     if (existing && pending.has(existing.id)) timer = view.setTimeout(flush, WRITE_INTERVAL);
   }
@@ -168,13 +186,14 @@ function createCoordinator(view: Window, router: Router, location: Location, des
     // precede the view's new options, even when the same directive instance stays mounted.
     const next: Entry = { version: 1, document: documentId, id: ++lastId, positions: {} };
     if (write(state, next)) {
+      source = next;
       active = { ...current, entry: next.id };
       visit.set(active);
     }
   }
 
   const inFlight = untracked(router.currentNavigation);
-  if (!inFlight) activate(false);
+  if (!inFlight) activate('new');
 
   // Location.subscribe observes browser traversal, not our replaceState calls. Router can emit
   // IgnoredSameUrlNavigation without emitting NavigationStart, so its trigger alone is not enough.
@@ -220,7 +239,8 @@ function createCoordinator(view: Window, router: Router, location: Location, des
       const requestId = traversal ? (browserTraversal?.token ?? event.id) : event.id;
       browserTraversal = undefined;
       navigation = undefined;
-      activate(traversal, sameEntry ? entry : undefined, requestId);
+      if (traversal) arrive(sameEntry ? entry : undefined, requestId);
+      else activate('new', sameEntry ? entry : undefined, requestId);
     } else if (event instanceof NavigationSkipped) {
       if (
         current?.trigger === 'popstate' &&
@@ -230,8 +250,8 @@ function createCoordinator(view: Window, router: Router, location: Location, des
         const target = readEntry(current.extras.state);
         if (target?.id !== browserTraversal.entry) return;
         const entry = readEntry(readState());
-        const matches = entry?.id === browserTraversal.entry && entry?.id !== active?.entry;
-        activate(true, matches ? entry : undefined, browserTraversal.token);
+        const matches = entry?.id === browserTraversal.entry;
+        arrive(matches ? entry : undefined, browserTraversal.token);
       } else if (library) {
         finishReplacement();
       } else if (navigation?.id === event.id || browserTraversal) {
@@ -250,9 +270,16 @@ function createCoordinator(view: Window, router: Router, location: Location, des
             event.code === NavigationCancellationCode.Redirect)
         )
           return;
+        // An eager push or a browser traversal may have changed the physical
+        // entry. A replacement at that slot cannot inherit the original id.
+        const displaced =
+          !!browserTraversal ||
+          (config?.urlUpdateStrategy === 'eager' &&
+            !current?.extras.replaceUrl &&
+            !current?.extras.skipLocationChange);
         browserTraversal = undefined;
         navigation = undefined;
-        resume();
+        resume(displaced);
       }
     }
   });
@@ -262,9 +289,43 @@ function createCoordinator(view: Window, router: Router, location: Location, des
     flush();
   }
 
-  function resume(): void {
-    const entry = readEntry(readState());
-    if (entry?.id === active?.entry) activate(false, entry);
+  function arrive(entry: Entry | undefined, requestId: HistoryPositionVisit['requestId']): void {
+    // Computed rollback also emits popstate, often followed by a same-URL skip.
+    // Only the source identity confirms compensation. Another entry wins normally.
+    if (returningTo !== undefined) {
+      if (entry && entry.id === source?.id) return activate('continuation', entry, requestId);
+      // A same-URL skip keeps the original public Router navigationId even
+      // when another owner has removed the library metadata.
+      if (!entry && readState()?.['navigationId'] === returningTo) return resume();
+    }
+    activate('traversal', entry?.id === source?.id ? undefined : entry, requestId);
+  }
+
+  function resume(displaced = false): void {
+    const state = readState();
+    const entry = readEntry(state);
+    if (entry && entry.id === source?.id) return activate('continuation', entry);
+    if (displaced && config?.canceledNavigationResolution === 'computed') {
+      // Angular requested a history traversal. Never write into its temporary destination.
+      returningTo = router.lastSuccessfulNavigation()?.id;
+      return;
+    }
+    if (entry) return;
+    // A confirmed in-place rollback can repair just our data, merging with
+    // concurrent edits. Never restore an old state object or rely on URL equality.
+    if (
+      !displaced &&
+      source &&
+      state &&
+      typeof state['navigationId'] === 'number' &&
+      state['navigationId'] === router.lastSuccessfulNavigation()?.id &&
+      write(state, source)
+    ) {
+      return activate('continuation', source);
+    }
+    // No reliable continuity. Keep ordinary operations available and let
+    // ensureEntry reserve fresh storage only if the settled state permits it.
+    activate('continuation');
   }
 
   destroy.onDestroy(() => {
