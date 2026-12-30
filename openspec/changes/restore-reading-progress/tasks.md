@@ -1,7 +1,8 @@
 ## 1. Review and scope
 
-- [ ] 1.1 Confirm [ADR 0009](../../../docs/engineering/adr/0009-history-return.md) with the owner and reconcile #27 with NAV-05 and POS-05 through POS-08. Keep #29, #28 and #62 independently deliverable.
-- [ ] 1.2 Review the [PR feedback](https://github.com/devZWO/ngx-magic-scroll/pull/55#pullrequestreview-6534633727) against the current branch. Record existing coverage separately from new evidence.
+- [x] 1.1 Record owner acceptance of [ADR 0009](../../../docs/engineering/adr/0009-history-return.md) on 2026-12-30. Keep #29, #28 and #62 independently deliverable.
+- [ ] 1.2 Reconcile the implementation of #27 with NAV-05 and POS-05 through POS-08.
+- [ ] 1.3 Review the [PR feedback](https://github.com/devZWO/ngx-magic-scroll/pull/55#pullrequestreview-6534633727) against the current branch. Record existing coverage separately from new evidence.
 
 ## 2. Entry ownership and interruption
 

@@ -1,6 +1,7 @@
 # ADR-0009 · Choose one return destination per visit and region
 
-- Status — Proposed
+- Status — Accepted
+- Date — 2026-12-30
 - Related principles — DP-01 through DP-09, DP-11, DP-12, DP-14
 
 ## Context
