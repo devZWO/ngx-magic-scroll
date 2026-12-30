@@ -9,7 +9,7 @@ Use [`MagicScrollOptions.historyPosition`](../../api/interfaces/magicscrolloptio
 
 Give the region a nonblank, stable `regionKey` that is unique among simultaneously active regions. The same logical region can reuse the key when recreated after navigation. If two active regions share it, their registration is ambiguous; neither can use it until the conflict is resolved. Configuration inherited from `provideMagicScroll()` is replaced as a whole, and a region can opt out with `historyPosition: false`.
 
-The example uses an input for the complete project set of the current view. With NgRx, [derive the absence check from the store](../ngrx-signal-store/#confirm-a-saved-project-is-absent). Supply an empty array for a successful, complete empty result. Pass `undefined` until the result for this view is successful and complete, including on error or partial results. Bind the independent `scrollSource` as usual for rendering and fragment readiness. `isAnchorAbsent` is optional; omit it if the application cannot distinguish a late target from an absent one.
+The example uses an input for the complete project set of the current view. With NgRx, [derive the absence check from the store](../ngrx-signal-store/#confirm-a-saved-project-is-absent). Supply an empty array for a successful, complete empty result. Pass `undefined` until the result for this view is successful and complete, including on error or partial results. Bind `scrollSource` to the content the application considers usable for positioning. `isAnchorAbsent` is optional; omit it if the application cannot distinguish a late target from an absent one.
 
 <!-- recipe-check: history-reading-position.ts -->
 
@@ -80,13 +80,30 @@ export class ProjectDocument {
 }
 ```
 
+### Decide when the content is usable
+
+Automatic Back and Forward restoration waits for both the declared `scrollSource` and a measurable public anchor. With no source binding, only the DOM needs to be ready. If a refresh begins while the anchor is rendering, the library checks again before the first movement and measures the current element, header and scrollport.
+
+For a store with cached content, expose the policy through the existing `ScrollDataSource` getters. The following store method names are illustrative.
+
+| Application policy                        | `data`                   | `isLoading`                          |
+| ----------------------------------------- | ------------------------ | ------------------------------------ |
+| The cache is sufficient during refresh    | `() => store.projects()` | `() => !store.hasUsableData()`       |
+| Require a successful update for this view | `() => store.projects()` | `() => !store.hasFreshDataForView()` |
+
+A source with `null` or `undefined` data also waits. An empty array is ready but cannot establish that an individual target is absent. On error, keep the source unready until retry succeeds or explicitly allow a usable cache. No timeout overrides the application's decision. A relevant gesture, another navigation or region teardown cancels the wait.
+
+A later refresh does not replay a completed history request. Ordinary position preservation follows its own settings. An explicit `restorePosition()` can still position a measurable target while the source is loading.
+
 ### What to expect
 
 - Only browser Back/Forward replays the saved displacement. New navigations (even to the same URL), reloads and shared links use the public fragment. The library does not change the history length, query, other application state, or global scroll-restoration settings when saving.
 - Current geometry determines the restored position. A saved distance is not a text bookmark after arbitrary edits or reflow. Physical clamping is a successful restore and does not start another scroll.
-- Missing or invalid data falls back once to the public fragment. A waiting snapshot also falls back when the app definitively reports the target absent. A cancelled snapshot does not fall back or move focus.
+- A missing or invalid saved position falls back once to the public fragment. A waiting snapshot also falls back when the app definitively reports the target absent. A cancelled snapshot does not fall back or move focus.
 - `suspendPublication()` pauses URL updates, not reading-position measurement. Release it after the work it protects. This option does not restore a detail link's focus, filters, data or other application state.
 
 ### Try it
 
 Open the [Document demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/document). Enable reading history, select **Read Budget assumptions**, and open its details. Use **Start another visit to the same document link**, then read **Delivery risks** and open its details. Browser Back and Forward resume different paragraphs on the two visits to the same link. The public link in a new tab opens the project heading. Repeat with history off or use **Try a missing project** to see the normal fragment fallback.
+
+Select **Try a pending refresh**, read **Budget assumptions**, open its details and choose **Start refresh**. Go Back. The cached project is already measurable. MagicScroll waits for the application to release it. The browser may independently restore a native scroll position. **Apply updated data** inserts a notice above the project and releases the saved position. The budget paragraph should now align with the top of the viewport. This comparison disables data, layout and resize corrections.

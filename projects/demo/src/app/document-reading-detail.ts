@@ -11,22 +11,27 @@ import { DOCUMENT_READING_SESSION } from './document-reading-session';
         >Start another visit to the same document link</a
       >
     </p>
-    @if (missingExample) {
-      <button type="button" (click)="removed.set(true)">Remove project from this view</button>
+    @if (mode === 'missing') {
+      <button type="button" (click)="session.set('removed')">Remove project from this view</button>
       <p role="status">
         {{
-          removed()
+          session() === 'removed'
             ? 'Removal confirmed. Use browser Back to see the fallback.'
             : 'The project is available.'
         }}
       </p>
+    } @else if (mode === 'refresh') {
+      <button type="button" (click)="session.set('refreshing')">Start refresh</button>
+      @if (session() === 'refreshing') {
+        <p role="status">Refresh pending. Go Back to see the cached project.</p>
+      }
     }`,
 })
 export class DocumentReadingDetail {
   private readonly route = inject(ActivatedRoute);
-  readonly removed = inject(DOCUMENT_READING_SESSION);
-  readonly missingExample = this.route.snapshot.queryParamMap.get('reading') === 'missing';
-  readonly fragment = this.missingExample ? 'kapitel-3' : 'kapitel-project';
+  readonly session = inject(DOCUMENT_READING_SESSION);
+  readonly mode = this.route.snapshot.queryParamMap.get('reading');
+  readonly fragment = this.mode === 'missing' ? 'kapitel-3' : 'kapitel-project';
   readonly title =
     this.route.snapshot.paramMap.get('paragraph') === 'budget'
       ? 'Budget assumptions · Details'

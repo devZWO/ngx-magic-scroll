@@ -14,12 +14,12 @@
 
 ## 3. Readiness regression cases
 
-- [ ] 3.1 With a real browser and automatic corrections disabled, expose a measurable stale target during loading. Observe the full movement trace. Assert no restoration movement before release, then restore at the new geometry after the target shifts.
-- [ ] 3.2 Replace the cached element with another of the same ID. Measure the replacement against the current header. Verify clamping succeeds without fallback.
-- [ ] 3.3 Test both orderings of data and DOM readiness. Withdraw data readiness during the DOM wait, render the target and verify no movement until both conditions hold again.
-- [ ] 3.4 Interrupt during loading with regional input, a new navigation and teardown in separate cases. Release old data and observe no late movement, fallback, focus or publication.
-- [ ] 3.5 Remove the cached target from the final data. Confirm absence explicitly and exercise a single normal fallback. Verify that empty data, partial results and errors alone never authorize it.
-- [ ] 3.6 Cover absent source, explicitly usable cache during refresh, subsequent refresh after completion and explicit restore while data is loading.
+- [x] 3.1 With a real browser and automatic corrections disabled, expose a measurable stale target during loading. Observe the full movement trace. Assert no restoration movement before release, then restore at the new geometry after the target shifts.
+- [x] 3.2 Replace the cached element with another of the same ID. Measure the replacement against the current header. Verify clamping succeeds without fallback.
+- [x] 3.3 Test both orderings of data and DOM readiness. Withdraw data readiness during the DOM wait, render the target and verify no movement until both conditions hold again.
+- [x] 3.4 Interrupt during loading with regional input, a new navigation and teardown in separate cases. Release old data and observe no late movement, fallback, focus or publication.
+- [x] 3.5 Remove the cached target from the final data. Confirm absence explicitly and exercise a single normal fallback. Verify that empty data, partial results and errors alone never authorize it.
+- [x] 3.6 Cover absent source, explicitly usable cache during refresh, subsequent refresh after completion and explicit restore while data is loading.
 
 ## 4. Continuation and rollback
 

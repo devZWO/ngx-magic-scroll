@@ -22,6 +22,7 @@ import {
   MagicScrollOptions,
   provideMagicScroll,
   ScrollAnchorDirective,
+  type ScrollDataSource,
 } from '@devzwo/ngx-magic-scroll';
 import { DOCUMENT_READING_SESSION } from './document-reading-session';
 
@@ -62,7 +63,7 @@ import { DOCUMENT_READING_SESSION } from './document-reading-session';
       [showSpy]="true"
       [showStrategy]="true"
       [showFocusToggle]="true"
-      [showPreserveOnLayoutChange]="true"
+      [showPreserveOnLayoutChange]="readingMode() !== 'refresh'"
     />
     <div class="demo-accessible-banner" role="region" aria-label="Accessibility quick actions">
       <span>Accessible jump actions (with focus):</span>
@@ -106,23 +107,46 @@ import { DOCUMENT_READING_SESSION } from './document-reading-session';
           (click)="resetReading()"
           >Try a missing project</a
         >
+        <a
+          routerLink="/document"
+          [queryParams]="{ reading: 'refresh' }"
+          fragment="kapitel-project"
+          (click)="resetReading()"
+          >Try a pending refresh</a
+        >
         <app-param-help paramId="historyPosition" />
       </p>
       @if (readingMode()) {
         <ol>
           <li>Choose <strong>Read Budget assumptions</strong> and open its details link.</li>
-          <li>
-            From the details page, start a second visit. Read <strong>Delivery risks</strong> and
-            open its details link.
-          </li>
-          <li>
-            Use your browser’s Back and Forward buttons or keyboard shortcuts to revisit both
-            places.
-          </li>
+          @if (readingMode() === 'refresh') {
+            <li>Choose <strong>Start refresh</strong> in the details and use browser Back.</li>
+            <li>
+              Choose <strong>Apply updated data</strong> to insert a notice above the project and
+              resume reading.
+            </li>
+          } @else {
+            <li>
+              From the details page, start a second visit. Read <strong>Delivery risks</strong> and
+              open its details link.
+            </li>
+            <li>
+              Use your browser’s Back and Forward buttons or keyboard shortcuts to revisit both
+              places.
+            </li>
+          }
         </ol>
         <p role="status" aria-label="Reading history result">
           @if (readingMode() === 'off') {
             Reading history is off. Back returns to the project heading, not the paragraph.
+          } @else if (readingMode() === 'refresh') {
+            @if (readingSession() === 'refreshing') {
+              Cached project visible. Automatic restoration is waiting for updated data.
+            } @else if (readingSession() === 'updated') {
+              Updated data applied. The project moved down the page.
+            } @else {
+              Layout corrections are off. The saved position waits for the application’s data.
+            }
           } @else if (readingMode() === 'missing') {
             @if (projectAbsent()) {
               Project unavailable. Back falls back to the Chapter 3 fragment.
@@ -136,6 +160,11 @@ import { DOCUMENT_READING_SESSION } from './document-reading-session';
           }
         </p>
         <p class="reading-controls">
+          @if (readingMode() === 'refresh' && readingSession() === 'refreshing') {
+            <button type="button" (click)="readingSession.set('updated')">
+              Apply updated data
+            </button>
+          }
           @if (!projectAbsent()) {
             <button type="button" (click)="readParagraph(viewport, 'budget')">
               Read Budget assumptions
@@ -165,13 +194,23 @@ import { DOCUMENT_READING_SESSION } from './document-reading-session';
           [activationThreshold]="activationThreshold()"
         />
       }
-      <div magicScroll #scroll="magicScroll" [scrollOptions]="options()">
+      <div
+        magicScroll
+        #scroll="magicScroll"
+        [scrollOptions]="options()"
+        [scrollSource]="readingMode() === 'refresh' ? readingSource : sections"
+      >
         @for (id of sections; track id) {
           <section [id]="id">
             <h2>{{ id }}</h2>
             <h3 [id]="'zwischen-' + id">Intermediate heading</h3>
             <p>A vertically scrollable document with stable section anchors.</p>
             @if (id === 'kapitel-3' && readingMode() && !projectAbsent()) {
+              @if (readingMode() === 'refresh' && readingSession() === 'updated') {
+                <p class="demo-note">
+                  Update from the project team. The riverside survey is complete.
+                </p>
+              }
               <article class="reading-project" [scrollAnchor]="'kapitel-project'">
                 <h3>Project: Riverside renewal</h3>
                 <p>Read the two paragraphs below. Both belong to this one public project anchor.</p>
@@ -232,11 +271,15 @@ import { DOCUMENT_READING_SESSION } from './document-reading-session';
 })
 export class DocumentExample {
   private readonly route = inject(ActivatedRoute);
-  private readonly readingSession = inject(DOCUMENT_READING_SESSION);
+  readonly readingSession = inject(DOCUMENT_READING_SESSION);
+  readonly readingSource: ScrollDataSource = {
+    data: () => this.sections,
+    isLoading: () => this.readingSession() === 'refreshing',
+  };
   private readonly query = toSignal(this.route.queryParamMap, { requireSync: true });
   readonly readingMode = computed(() => this.query().get('reading'));
   readonly projectAbsent = computed(
-    () => this.readingMode() === 'missing' && this.readingSession(),
+    () => this.readingMode() === 'missing' && this.readingSession() === 'removed',
   );
   private readonly isReadingAnchorAbsent = (anchor: string) =>
     anchor === 'kapitel-project' && this.projectAbsent();
@@ -283,9 +326,13 @@ export class DocumentExample {
       activationThreshold: this.activationThreshold(),
       ignoreWhenInView: this.visibility(),
       debounceTime: this.debounceTime(),
-      preserveOnLayoutChange: this.preserveOnLayoutChange(),
+      preserveOnLayoutChange: this.readingMode() !== 'refresh' && this.preserveOnLayoutChange(),
+      preserveOnResize: this.readingMode() !== 'refresh',
+      restoreOnDataChange: false,
       historyPosition:
-        this.readingMode() === 'on' || this.readingMode() === 'missing'
+        this.readingMode() === 'on' ||
+        this.readingMode() === 'missing' ||
+        this.readingMode() === 'refresh'
           ? { regionKey: 'document-reading-demo', isAnchorAbsent: this.isReadingAnchorAbsent }
           : false,
       ...selectionConfig,
@@ -298,7 +345,7 @@ export class DocumentExample {
   }
 
   resetReading(): void {
-    this.readingSession.set(false);
+    this.readingSession.set('initial');
   }
 
   readParagraph(viewport: HTMLElement, paragraph: 'budget' | 'risks'): void {

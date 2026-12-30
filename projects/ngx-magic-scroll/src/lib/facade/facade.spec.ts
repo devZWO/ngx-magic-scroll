@@ -971,6 +971,227 @@ describe('restorePosition', () => {
       release();
     });
 
+    describe('automatic history readiness', () => {
+      function returningView() {
+        const env = historyFixture();
+        const { depart, host, container } = env;
+        const entry = depart(2);
+        container.scrollTop = 0;
+        const loading = signal(true);
+        const data = signal<unknown>(['cached']);
+        host.source.set({ data, isLoading: loading });
+        return { ...env, entry, loading, data };
+      }
+
+      it('does not move to a measurable cache even after a long wait and uses fresh geometry', async () => {
+        const { entry, pop, loading, render, container, shift, scroll } = returningView();
+        pop(entry);
+        await frames();
+        vi.advanceTimersByTime(60_000);
+        expect(container.scrollTo).not.toHaveBeenCalled();
+        expect(scroll.scroll).not.toHaveBeenCalled();
+        shift(80);
+        loading.set(false);
+        render();
+        await frames();
+        expect(container.scrollTop).toBe(260);
+        expect(container.scrollTo).toHaveBeenCalledOnce();
+        expect(scroll.scroll).not.toHaveBeenCalled();
+      });
+
+      it('measures a replacement with the same id and the current header at the first frame', async () => {
+        const { entry, pop, loading, render, target, container, setHeader, scroll } =
+          returningView();
+        pop(entry);
+        loading.set(false);
+        render();
+        await Promise.resolve();
+        const replacement = document.createElement('section');
+        replacement.id = target.id;
+        target.replaceWith(replacement);
+        setLayoutBox(replacement);
+        replacement.getBoundingClientRect = () => rect(104 + 280 - container.scrollTop, 100);
+        setHeader(20);
+        // The first frame invalidates the old element. Let the new wait settle.
+        await frames(1);
+        await frames();
+        render();
+        expect(container.scrollTop).toBe(290);
+        expect(scroll.scroll).not.toHaveBeenCalled();
+      });
+
+      it('waits again when the DOM disappears between readiness and the first frame', async () => {
+        const { entry, pop, loading, render, target, hide, container, scroll } = returningView();
+        loading.set(false);
+        pop(entry);
+        await Promise.resolve();
+        hide();
+        await frames();
+        render();
+        expect(container.scrollTo).not.toHaveBeenCalled();
+        expect(scroll.scroll).not.toHaveBeenCalled();
+        setLayoutBox(target);
+        for (const observer of Observer.instances) observer.callback();
+        render();
+        await frames();
+        expect(container.scrollTop).toBe(180);
+      });
+
+      it.each(['waiting for DOM', 'queued frame', 'smooth start'])(
+        'respects withdrawn data readiness while %s',
+        async (phase) => {
+          const { entry, pop, loading, render, host, target, hide, container, shift, scroll } =
+            returningView();
+          if (phase === 'smooth start')
+            host.options.update((opts) => ({ ...opts, behavior: { restoration: 'smooth' } }));
+          if (phase === 'waiting for DOM') hide();
+          loading.set(false);
+          pop(entry);
+          if (phase === 'smooth start') await frames(1);
+          else await Promise.resolve();
+          loading.set(true);
+          setLayoutBox(target);
+          render();
+          await frames(40);
+          expect(container.scrollTop).toBe(0);
+          expect(scroll.scroll).not.toHaveBeenCalled();
+          shift(55);
+          loading.set(false);
+          render();
+          await frames(45);
+          expect(container.scrollTop).toBeCloseTo(235, 1);
+        },
+      );
+
+      it.each(['gesture', 'navigation', 'teardown'])(
+        'retires the loading visit on %s without delayed effects',
+        async (cause) => {
+          const {
+            entry,
+            pop,
+            depart,
+            loading,
+            render,
+            container,
+            scroll,
+            router,
+            fixture,
+            region,
+            release,
+            absent,
+            target,
+          } = returningView();
+          release();
+          pop(entry);
+          await frames();
+          const control = document.createElement('button');
+          document.body.append(control);
+          onTestFinished(() => control.remove());
+          control.focus();
+          if (cause === 'gesture') region.dispatchEvent(new Event('wheel', { bubbles: true }));
+          else if (cause === 'navigation') depart(4);
+          else fixture.destroy();
+          const state: unknown = history.state;
+          if (cause === 'gesture') {
+            target.remove();
+            absent.set(true);
+          }
+          loading.set(false);
+          if (cause !== 'teardown') render();
+          await frames();
+          vi.advanceTimersByTime(1500);
+          if (cause !== 'teardown') render();
+          expect(container.scrollTo).not.toHaveBeenCalled();
+          expect(scroll.scroll).not.toHaveBeenCalled();
+          expect(router.navigateByUrl).not.toHaveBeenCalled();
+          expect(history.state).toEqual(state);
+          expect(document.activeElement).toBe(control);
+        },
+      );
+
+      it('requires confirmed absence after a refresh before falling back once', async () => {
+        const { entry, pop, loading, data, host, render, target, absent, container, scroll } =
+          returningView();
+        pop(entry);
+        await frames();
+        target.remove();
+        const value = vi.fn();
+        host.source.set({ isLoading: () => false, hasValue: () => false, value });
+        render();
+        await frames();
+        expect(value).not.toHaveBeenCalled();
+        host.source.set({ data, isLoading: loading });
+        loading.set(false);
+        for (const result of [undefined, ['partial'], []]) {
+          data.set(result);
+          render();
+          await frames();
+          expect(container.scrollTo).not.toHaveBeenCalled();
+          expect(scroll.scroll).not.toHaveBeenCalled();
+        }
+        absent.set(true);
+        render();
+        await frames();
+        render();
+        await frames();
+        render();
+        expect(scroll.scroll).toHaveBeenCalledExactlyOnceWith(
+          'item-1',
+          expect.objectContaining({ behavior: 'instant' }),
+        );
+        expect(container.scrollTo).not.toHaveBeenCalled();
+      });
+
+      it('accepts a usable cache during refresh and does not replay a completed visit', async () => {
+        const { entry, pop, host, loading, data, render, shift, container, scroll } =
+          returningView();
+        const usable = signal(true);
+        host.source.set({ data, isLoading: () => loading() && !usable() });
+        pop(entry);
+        await frames();
+        expect(container.scrollTop).toBe(180);
+        render();
+        usable.set(false);
+        render();
+        shift(80);
+        data.set(['fresh']);
+        loading.set(false);
+        render();
+        await frames();
+        expect(container.scrollTo).toHaveBeenCalledOnce();
+        expect(scroll.scroll).not.toHaveBeenCalled();
+      });
+
+      it('restores static content with no source binding', async () => {
+        TestBed.overrideComponent(Host, {
+          set: {
+            template:
+              '<div class="container" style="overflow-y:auto"><div magicScroll [scrollOptions]="options()"><section id="item-1"></section><section id="item-2"></section></div></div>',
+          },
+        });
+        const { entry, pop, container } = returningView();
+        pop(entry);
+        await frames();
+        expect(container.scrollTop).toBe(180);
+      });
+
+      it('admits explicit restoration during a refresh without resuming history afterwards', async () => {
+        const { entry, pop, host, loading, render, container, scroll } = returningView();
+        pop(entry);
+        const done = host
+          .scroll()
+          .restorePosition({ anchor: 'item-2', displacement: 20 }, new AbortController());
+        await frames();
+        expect((await done).status).toBe('completed');
+        expect(container.scrollTop).toBe(130);
+        loading.set(false);
+        render();
+        await frames();
+        expect(container.scrollTo).toHaveBeenCalledOnce();
+        expect(scroll.scroll).not.toHaveBeenCalled();
+      });
+    });
+
     it('settles clamping without fragment fallback', async () => {
       const { depart, pop, container, scroll, shift } = historyFixture();
       const entry = depart(2);

@@ -79,7 +79,7 @@ See the [layout-switch recipe](docs/src/content/docs/recipes/reading-position.md
 To resume different reading positions on browser Back and Forward even for the same URL, opt in
 with `MagicScrollOptions.historyPosition` when the installed declarations expose it. See the
 [history reading position recipe](docs/src/content/docs/recipes/history-reading-position.md) and
-try **Enable reading history** in the [Document demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/document).
+try **Enable reading history** or **Try a pending refresh** in the [Document demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/document).
 
 ## Workspace
 

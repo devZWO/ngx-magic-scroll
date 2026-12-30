@@ -134,6 +134,8 @@ When the installed `MagicScrollOptions` exposes `historyPosition`, opt in for th
 `[scrollOptions]="{ historyPosition: { regionKey: 'portfolio-document' } }"`. Default: `false`.
 The key must identify the logical region and be unique among simultaneously active regions. Each
 history entry can resume its own position without putting the offset in the URL or moving focus.
+Automatic restoration waits for usable data from a bound `scrollSource` and a measurable anchor.
+The source decides whether cached content is usable. Explicit `restorePosition()` can run during a refresh.
 New navigations, reloads and shared links still follow the fragment. An optional `isAnchorAbsent`
 callback confirms when a waiting target will not appear; if so, the library tries the normal fragment
 path once. See the [history reading position recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/history-reading-position/).

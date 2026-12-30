@@ -14,6 +14,7 @@ The suite runs in Chromium, Firefox and WebKit. Playwright starts the demo at `h
 
 ## Verified behavior
 
+- Reading position tests cover separate visits, normal fallback and cached content during a pending refresh. Sample scroll events and animation frames from before Back through data release with automatic corrections disabled.
 - Document: URL and anchor synchronization, preserved query parameters and history, prefix filtering on/off, debounce with a virtual clock, mouse wheel and keyboard input, first/last anchors and scroll limits.
 - Scroll service: actual intermediate positions during `smooth` scrolling, immediate jumps with `instant` even when CSS specifies `scroll-behavior: smooth`, CSS-dependent `auto`, offsets and unchanged outer scroll position.
 - Visibility rules: four modes for fully visible targets, each visible edge, targets above/below the viewport, and oversized targets with both edges outside. Skipping and actual movement are verified separately.

@@ -11,6 +11,8 @@ interface RestoreTaskOptions extends Omit<WaitForAnchorOptions, 'findTarget'> {
   readonly view: Window;
   readonly smooth: boolean;
   readonly findTarget: () => HTMLElement | 'unavailable' | undefined;
+  /** A history request can lose readiness before its first actual movement. */
+  readonly retryReadiness?: () => boolean;
   readonly measure: (target: HTMLElement) => ElementAlignment;
   readonly move: (scrollable: HTMLElement, top: number) => void;
   readonly finish: (alignment: ElementAlignment | undefined) => void;
@@ -42,19 +44,30 @@ export function createRestorePositionTask(options: RestoreTaskOptions) {
   };
   const cancel = () => finish('cancelled');
 
-  const readiness = createWaitForAnchorTask({
-    ...options,
-    isCurrent: current,
-    findTarget: () => {
-      const candidate = options.findTarget();
-      if (candidate === 'unavailable') {
-        finish('unavailable');
-        return undefined;
-      }
-      if (candidate) target = candidate;
-      return candidate;
-    },
-  });
+  let readiness = createReadiness();
+  function createReadiness() {
+    return createWaitForAnchorTask({
+      ...options,
+      isCurrent: current,
+      findTarget: () => {
+        const candidate = options.findTarget();
+        if (candidate === 'unavailable') {
+          finish('unavailable');
+          return undefined;
+        }
+        if (candidate) target = candidate;
+        return candidate;
+      },
+    });
+  }
+
+  function waitForTarget(): void {
+    readiness.start();
+    void readiness.promise.then(({ status }) => {
+      if (status === 'ready' && current()) schedule();
+      else cancel();
+    });
+  }
 
   const schedule = () => {
     frame = options.view.requestAnimationFrame(align);
@@ -68,6 +81,14 @@ export function createRestorePositionTask(options: RestoreTaskOptions) {
       options.findTarget() !== target ||
       !hasVisibleLayoutBox(target, options.host, options.document)
     ) {
+      if (options.retryReadiness?.()) {
+        // Each observer task is one-shot. Discard geometry from the invalidated frame.
+        stable = undefined;
+        animation = undefined;
+        scrollport = undefined;
+        readiness = createReadiness();
+        return waitForTarget();
+      }
       return finish('unavailable');
     }
     const alignment = options.measure(target);
@@ -106,11 +127,7 @@ export function createRestorePositionTask(options: RestoreTaskOptions) {
     cancel,
     start() {
       options.signal.addEventListener('abort', cancel, { once: true });
-      readiness.start();
-      void readiness.promise.then(({ status }) => {
-        if (status === 'ready' && current()) schedule();
-        else cancel();
-      });
+      waitForTarget();
     },
     layoutChanged() {
       stable = undefined;

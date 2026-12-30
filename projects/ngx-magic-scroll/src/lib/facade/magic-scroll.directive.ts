@@ -446,6 +446,7 @@ export class MagicScrollDirective {
   private historyBrowserFragment = false;
   private readonly historyFallbackRevision = signal(0);
   private readonly historyAnchor = signal<string | null>(null);
+  private readonly historyDataReady = computed(() => readScrollSource(this.scrollSource()).ready);
   private readonly historyAnchorAbsent = computed(() => {
     const anchor = this.historyAnchor();
     const options = this.options().historyPosition;
@@ -905,7 +906,6 @@ export class MagicScrollDirective {
             this.historyRegion === region &&
             region.registration.unique() &&
             this.historyOverride !== visit.requestId;
-          this.historyAnchorAbsent();
           void untracked(() =>
             this.runPositionRestore(
               snapshot,
@@ -925,13 +925,12 @@ export class MagicScrollDirective {
               this.historyFallbackRevision.update((revision) => revision + 1);
             }
           });
-          return true;
         }
       }
     }
     if (this.historyAnchor()) {
-      // Track a signal-backed absence predicate even if the consumer doesn't render it elsewhere.
-      this.historyAnchorAbsent();
+      // Track both signals even when the application keeps the same cached DOM on screen.
+      if (this.historyDataReady()) this.historyAnchorAbsent();
       if (!unique) this.positionRestore?.cancel();
       return true;
     }
@@ -1341,7 +1340,11 @@ export class MagicScrollDirective {
         !view.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
       isCurrent: () =>
         this.positionRestore === task && this.host.isConnected && (historyCurrent?.() ?? true),
+      retryReadiness: () => !!historyCurrent && !moved,
       findTarget: () => {
+        // Check at observer notification and frame handoff. A refresh after the first
+        // movement cannot restart a history request or suspend explicit restoration.
+        if (historyCurrent && !moved && !this.historyDataReady()) return undefined;
         const target = this.findPositionAnchor(anchor);
         if (
           historyCurrent &&

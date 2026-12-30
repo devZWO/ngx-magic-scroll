@@ -146,6 +146,100 @@ test('Back uses the public anchor when disabled or when the saved project is gon
   await expect(status(page)).toHaveCount(0);
 });
 
+test('Back waits for data with a measurable cached project and all corrections off', async ({
+  page,
+  browserName,
+}) => {
+  await page.goto('/document');
+  await enter(page, 'Try a pending refresh');
+  await aligned(page, project, viewport);
+  await page.getByRole('button', { name: 'Read Budget assumptions' }).click();
+  await aligned(page, budget, viewport);
+  await enter(page, 'Open budget details');
+  await page.getByRole('button', { name: 'Start refresh' }).click();
+  await expect(page.getByText('Refresh pending.', { exact: false })).toBeVisible();
+
+  // Start before Back. Firefox can natively restore the nested port without a script
+  // call. Keep browser defaults and record commands separately from visible positions.
+  const trace = await page.evaluateHandle(
+    ({ viewport, project }) => {
+      const before: number[] = [];
+      const after: number[] = [];
+      const commands: string[] = [];
+      let released = false;
+      const original = Element.prototype.scrollTo;
+      Element.prototype.scrollTo = new Proxy(original, {
+        apply(scrollTo, port: Element, args: unknown[]) {
+          if (port.matches(viewport)) commands.push(released ? 'released' : 'waiting');
+          return Reflect.apply(scrollTo, port, args);
+        },
+      });
+      let frame: number;
+      const sample = () => {
+        const port = document.querySelector(viewport);
+        if (port && port.querySelector(project)?.getClientRects().length)
+          (commands.length ? after : before).push(port.scrollTop);
+      };
+      const tick = () => {
+        sample();
+        frame = requestAnimationFrame(tick);
+      };
+      document.addEventListener('scroll', sample, true);
+      tick();
+      return {
+        before,
+        after,
+        commands,
+        release() {
+          released = true;
+        },
+        stop() {
+          cancelAnimationFrame(frame);
+          document.removeEventListener('scroll', sample, true);
+          Element.prototype.scrollTo = original;
+          return { before, after, commands };
+        },
+      };
+    },
+    { viewport, project },
+  );
+  await page.goBack();
+  await expect(status(page)).toContainText('Cached project visible');
+  await expect
+    .poll(() => trace.evaluate((t) => t.before.length + t.after.length))
+    .toBeGreaterThan(5);
+  const targetTop = () =>
+    page.locator(budget).evaluate((el) => {
+      const port = el.closest('.viewport')!;
+      return (
+        el.getBoundingClientRect().top -
+        port.getBoundingClientRect().top -
+        port.clientTop +
+        port.scrollTop
+      );
+    });
+  const cachedTop = await targetTop();
+  expect(cachedTop).toBeGreaterThan(0);
+  expect(await trace.evaluate((t) => t.commands)).toEqual([]);
+  const apply = page.getByRole('button', { name: 'Apply updated data' });
+  await apply.evaluate((button, t) => {
+    button.addEventListener('click', t.release, { capture: true, once: true });
+  }, trace);
+  await apply.click();
+  await aligned(page, budget, viewport);
+  const updatedTop = await targetTop();
+  expect(updatedTop).toBeGreaterThan(cachedTop + 1);
+  await expect.poll(() => trace.evaluate((t) => t.after.length)).toBeGreaterThan(5);
+  const { before, after, commands } = await trace.evaluate((t) => t.stop());
+  expect(commands).toEqual(['released']);
+  expect(
+    before.every(
+      (top) => top === 0 || (browserName === 'firefox' && Math.abs(top - cachedTop) < 2),
+    ),
+  ).toBe(true);
+  expect(after.every((top) => Math.abs(top - updatedTop) < 2)).toBe(true);
+});
+
 test('adjacent equal URLs keep the latest scroll even when Back beats the write timer', async ({
   page,
 }) => {

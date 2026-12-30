@@ -62,6 +62,10 @@ export interface MagicScrollOptions {
    * are ambiguous and cannot capture or restore positions. Override the whole option, or use
    * `false` locally to disable an inherited opt-in.
    *
+   * Before the first movement, automatic restoration requires both a ready `scrollSource` (when
+   * bound) and a measurable anchor. Let the source declare whether cached content is usable.
+   * A later refresh does not replay a completed visit. Explicit `restorePosition()` can run during loading.
+   *
    * `isAnchorAbsent` may read signals. Return `true` only when the specific anchor will not appear
    * in this view; loading, errors and partial results should report `false`. A missing snapshot or
    * confirmed unavailable target falls back to normal fragment scrolling. Cancellation does not.
