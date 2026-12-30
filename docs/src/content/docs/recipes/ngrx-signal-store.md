@@ -9,7 +9,7 @@ Use the data and loading state of an existing `@ngrx/signals` store for anchor r
 
 ## Solution
 
-This follows the portfolio-store pattern used in zwoPRO: the store owns projects, loading and errors. Install `@ngrx/signals` in your application if you do not already use it. The library itself has no NgRx dependency.
+The store owns the project list, loading state and errors. Install `@ngrx/signals` in your application if you do not already use it. The library itself has no NgRx dependency.
 
 A minimal `projects.store.ts` distinguishes data that has not loaded yet from a successful empty result:
 

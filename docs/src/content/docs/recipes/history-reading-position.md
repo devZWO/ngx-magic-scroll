@@ -9,7 +9,7 @@ Use [`MagicScrollOptions.historyPosition`](../../api/interfaces/magicscrolloptio
 
 Give the region a nonblank, stable `regionKey` that is unique among simultaneously active regions. The same logical region can reuse the key when recreated after navigation. If two active regions share it, their registration is ambiguous; neither can use it until the conflict is resolved. Configuration inherited from `provideMagicScroll()` is replaced as a whole, and a region can opt out with `historyPosition: false`.
 
-The example uses an input for the complete project set of the current view. In a zwoPRO-style integration, [derive the absence check from the portfolio Signal Store](../ngrx-signal-store/#confirm-a-saved-project-is-absent). Supply an empty array for a successful, complete empty result; pass `undefined` until the result for this view is successful and complete, including on error or partial results. Bind the independent `scrollSource` as usual for rendering and fragment readiness. `isAnchorAbsent` is optional; omit it if the application cannot distinguish a late target from an absent one.
+The example uses an input for the complete project set of the current view. With NgRx, [derive the absence check from the store](../ngrx-signal-store/#confirm-a-saved-project-is-absent). Supply an empty array for a successful, complete empty result. Pass `undefined` until the result for this view is successful and complete, including on error or partial results. Bind the independent `scrollSource` as usual for rendering and fragment readiness. `isAnchorAbsent` is optional; omit it if the application cannot distinguish a late target from an absent one.
 
 <!-- recipe-check: history-reading-position.ts -->
 

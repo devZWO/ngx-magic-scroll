@@ -1,0 +1,32 @@
+## 1. Review and scope
+
+- [ ] 1.1 Confirm [ADR 0009](../../../docs/engineering/adr/0009-history-return.md) with the owner and reconcile #27 with NAV-05 and POS-05 through POS-08. Keep #29, #28 and #62 independently deliverable.
+- [ ] 1.2 Review the [PR feedback](https://github.com/devZWO/ngx-magic-scroll/pull/55#pullrequestreview-6534633727) against the current branch. Record existing coverage separately from new evidence.
+
+## 2. Entry ownership and interruption
+
+- [ ] 2.1 Verify disabled and inherited options, blank and duplicate keys, separate scrollports, recreated regions and responsive rebinding. Account for simultaneous registrations without picking a winner by timing.
+- [ ] 2.2 Verify equal URLs with different offsets, copied state on a new visit, reload, malformed metadata, passive replacement, immediate Back and disabled publication. Preserve queries, history length and unrelated state.
+- [ ] 2.3 Cover destination opt-out on a reused directive, including ordinary restoration exactly once. Cover a gesture and an explicit scroll between browser notification and Router activation. Distinguish cancellation from unavailable data.
+- [ ] 2.4 Reject malformed and pre-aborted replacements during an active history restore without displacing it. Check partial movement, interruption, queued frames and the next independent scroll.
+
+## 3. Readiness regression cases
+
+- [ ] 3.1 With a real browser and automatic corrections disabled, expose a measurable stale target during loading. Observe the full movement trace. Assert no restoration movement before release, then restore at the new geometry after the target shifts.
+- [ ] 3.2 Replace the cached element with another of the same ID. Measure the replacement against the current header. Verify clamping succeeds without fallback.
+- [ ] 3.3 Test both orderings of data and DOM readiness. Withdraw data readiness during the DOM wait, render the target and verify no movement until both conditions hold again.
+- [ ] 3.4 Interrupt during loading with regional input, a new navigation and teardown in separate cases. Release old data and observe no late movement, fallback, focus or publication.
+- [ ] 3.5 Remove the cached target from the final data. Confirm absence explicitly and exercise a single normal fallback. Verify that empty data, partial results and errors alone never authorize it.
+- [ ] 3.6 Cover absent source, explicitly usable cache during refresh, subsequent refresh after completion and explicit restore while data is loading.
+
+## 4. Continuation and rollback
+
+- [ ] 4.1 Exercise replace and computed cancellation with deferred and eager URL updates in targeted Router integration tests. Include actual loss of metadata, navigation error, repeated rejections, redirects, supersession, genuine traversal during recovery, unmatched hash change and skipped same-URL navigation.
+- [ ] 4.2 Run real guard journeys with PathLocationStrategy under replace/deferred and computed/deferred. Retain HashLocationStrategy coverage. Exercise both rejected Back and Forward. Inspect temporary and settled entries for independent positions and foreign state, including concurrent edits.
+- [ ] 4.3 Start within B. Reject an imperative departure with a pending spy update. Distinguish Router effects from library effects throughout. Verify no library jump, focus transfer, extra entry, stale publication or fragment replay. Scroll to C, leave successfully and return to C at the new displacement.
+- [ ] 4.4 Cover a temporarily unmeasurable region, safe reassociation, failed history writes and recovery on the next visit. Recheck stale debounce callbacks after teardown. Synchronize on events and readiness without fixed sleeps.
+
+## 5. Delivery
+
+- [ ] 5.1 Verify the interactive demo, reset, keyboard and accessibility checks. Review TSDoc, Astro guides, checked recipes, both READMEs, Unreleased notes, AI usage, Markdown index and bundled offline links against actual behavior.
+- [ ] 5.2 Link verified evidence from the matrix. Run strict OpenSpec validation, contracts:check, contracts:test, format:check and release:check. Preserve all coverage thresholds. Report results per engine and any unverified configurations. Archive only after approval.

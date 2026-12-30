@@ -30,8 +30,7 @@ Review each record individually. A closed issue provides context for a decision.
 | [0006](0006-focus-and-movement.md)                | **Accepted.** Distinguish the scroll target, focus recipient and public identity. A visible anchor can receive requested focus without movement.                              | Existing anchor focus and the separate recipient proposed in [#49] need distinct treatment.                       | [#6], [#26] · DP-10 · EFF-01, EFF-02, INT-04                               |
 | [0007](0007-router-coordination.md)               | **Accepted.** Defer fragment writes during application navigation and redirects. Recheck the active route and history entry before publishing.                                | URL synchronization does not select a storage mechanism for entry metadata. Classification in [#45] remains open. | [#3], [#17], [#21] · DP-06, DP-09 · EFF-08, INT-19                         |
 | [0008](0008-region-ownership.md)                  | **Accepted.** Scope state to a logical region. The physical scrollport can change, so listeners and suppression of self-generated events need rebinding.                      | Regions may share a scrollport, URL, history entry and focus. Persistent region identity remains open.            | [Rebinding test], [Region isolation test] · DP-07, DP-14 · INT-12, INT-18  |
-
-**Reserved topic 0009 · Reading progress and explicit return selection.** [#27] and [#29] have independent scopes. Compare the public fragment, measured progress and an explicitly chosen return target for the same visit. Include identical URLs across visits, failed departure and interrupted restoration. Keep explicit capture and restore usable independently of automatic storage. No storage, activation or precedence decision is recorded here. DST-10 through DST-12 are proposals.
+| [0009](0009-history-return.md)                    | **Proposed.** Choose one destination per visit. Continue a failed departure without reapplying a destination.                                                                 | Progress and explicit return remain separate. One automatic owner per scrollport.                                 | [#27], [#29], [#56] · DST-10, DST-11, DST-12                               |
 
 ## ADR review and acceptance
 
@@ -66,6 +65,7 @@ Use `Rejected` for a declined decision worth retaining, `Deprecated` for a retir
 [#47]: https://github.com/devZWO/ngx-magic-scroll/issues/47
 [#48]: https://github.com/devZWO/ngx-magic-scroll/issues/48
 [#49]: https://github.com/devZWO/ngx-magic-scroll/issues/49
+[#56]: https://github.com/devZWO/ngx-magic-scroll/issues/56
 [PR #52]: https://github.com/devZWO/ngx-magic-scroll/pull/52
 [Rebinding test]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L926
 [Region isolation test]: https://github.com/devZWO/ngx-magic-scroll/blob/5a53a304c2f068ce69b8b2f22b0f3d1f05368bd9/projects/ngx-magic-scroll/src/lib/facade/facade.spec.ts#L1150
