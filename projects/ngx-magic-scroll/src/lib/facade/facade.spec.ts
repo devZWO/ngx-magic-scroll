@@ -678,11 +678,17 @@ describe('restorePosition', () => {
       container.scrollTop = 180;
       container.dispatchEvent(new Event('scroll'));
       const release = host.scroll().suspendPublication();
-      const pop = (state: Record<string, unknown>, id = 3, skipped = true, before?: () => void) => {
+      const pop = (
+        state: Record<string, unknown>,
+        id = 3,
+        skipped = true,
+        hooks: { beforeRouter?: () => void; beforeActivation?: () => void } = {},
+      ) => {
         history.replaceState(state, '', url);
         browser.next({ pop: true, type: 'popstate', state, url });
+        hooks.beforeRouter?.();
         router.setNavigation({ state }, 'popstate', id);
-        before?.();
+        hooks.beforeActivation?.();
         if (skipped)
           router.events.next(
             new NavigationSkipped(id, url, '', NavigationSkippedCode.IgnoredSameUrlNavigation),
@@ -755,10 +761,12 @@ describe('restorePosition', () => {
       const entry = depart(2);
       hide();
       release();
-      pop(entry, 3, false, () => {
-        region.dispatchEvent(new Event('wheel', { bubbles: true }));
-        container.dispatchEvent(new Event('scroll'));
-        render();
+      pop(entry, 3, false, {
+        beforeActivation: () => {
+          region.dispatchEvent(new Event('wheel', { bubbles: true }));
+          container.dispatchEvent(new Event('scroll'));
+          render();
+        },
       });
       setLayoutBox(target);
       await frames();
@@ -766,16 +774,137 @@ describe('restorePosition', () => {
       expect(scroll.scroll).not.toHaveBeenCalled();
     });
 
-    it('rejects an outgoing fragment write after the browser switches entries, before the router starts', () => {
-      const { depart, pop, host, router, render, release } = historyFixture();
-      const entry = depart(2);
-      release();
-      pop(entry, 3, true, () => {
-        router.finishNavigation();
-        expect(host.scroll().scrollTo('item-2', { behavior: 'instant' })).toBe(true);
+    it.each([
+      { action: 'wheel', skipped: true },
+      { action: 'wheel', skipped: false },
+      { action: 'scrollTo', skipped: true },
+      { action: 'scrollTo', skipped: false },
+    ])(
+      'respects $action before the Router starts (same URL skipped: $skipped)',
+      async ({ action, skipped }) => {
+        const { depart, pop, host, router, render, release, container, region, browser, scroll } =
+          historyFixture();
+        const entry = depart(2);
+        container.scrollTop = 0;
+        release();
+        const button = document.createElement('button');
+        region.append(button);
+        button.focus();
+        pop(entry, 3, skipped, {
+          beforeRouter: () => {
+            expect(router.currentNavigation()).toBeNull();
+            if (action === 'wheel') {
+              region.dispatchEvent(new Event('wheel', { bubbles: true }));
+            } else {
+              expect(host.scroll().scrollTo('item-2', { behavior: 'instant' })).toBe(true);
+            }
+            render();
+            if (!skipped) browser.next({ pop: true, type: 'hashchange', url });
+          },
+        });
+        await frames();
+        vi.advanceTimersByTime(1300);
         render();
+        expect(container.scrollTo).not.toHaveBeenCalled();
+        expect(scroll.scroll).toHaveBeenCalledTimes(action === 'wheel' ? 0 : 1);
         expect(router.navigateByUrl).not.toHaveBeenCalled();
-        router.setNavigation({ state: entry }, 'popstate', 3);
+        expect(document.activeElement).toBe(button);
+        expect(history.state).toEqual(entry);
+
+        // Returning to the very same entry again is a different traversal.
+        depart(4);
+        pop(entry, 5);
+        await frames();
+        expect(container.scrollTop).toBe(180);
+      },
+    );
+
+    it('does not replay the fragment when input precedes activation without a saved position', async () => {
+      const { pop, region, container, scroll, render } = historyFixture();
+      pop({ navigationId: 9 }, 3, false, {
+        beforeRouter: () => region.dispatchEvent(new Event('wheel', { bubbles: true })),
+      });
+      await frames();
+      render();
+      expect(scroll.scroll).not.toHaveBeenCalled();
+      expect(container.scrollTo).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { replacement: 'malformed', status: 'unavailable' },
+      { replacement: 'pre-aborted', status: 'cancelled' },
+    ])(
+      'keeps waiting for the saved position after a $replacement replacement',
+      async ({ replacement, status }) => {
+        const { depart, pop, host, hide, container, target, render, scroll } = historyFixture();
+        const entry = depart(2);
+        container.scrollTop = 0;
+        hide();
+        pop(entry);
+        await frames();
+        const controller = new AbortController();
+        if (replacement === 'pre-aborted') controller.abort();
+        const result = await host
+          .scroll()
+          .restorePosition(
+            { anchor: target.id, displacement: replacement === 'malformed' ? NaN : 0 },
+            controller,
+          );
+        expect(result.status).toBe(status);
+        expect(container.scrollTo).not.toHaveBeenCalled();
+        setLayoutBox(target);
+        for (const observer of Observer.instances) observer.callback();
+        render();
+        await frames();
+        expect(container.scrollTop).toBe(180);
+        expect(scroll.scroll).not.toHaveBeenCalled();
+      },
+    );
+
+    it('lets an admitted explicit restore replace a waiting history restore', async () => {
+      const { depart, pop, host, hide, container, target, render, scroll } = historyFixture();
+      const entry = depart(2);
+      container.scrollTop = 0;
+      hide();
+      pop(entry);
+      await frames();
+      const explicit = host
+        .scroll()
+        .restorePosition({ anchor: target.id, displacement: 10 }, new AbortController());
+      setLayoutBox(target);
+      for (const observer of Observer.instances) observer.callback();
+      render();
+      await frames();
+      expect((await explicit).status).toBe('completed');
+      expect(container.scrollTop).toBe(140);
+      expect(container.scrollTo).toHaveBeenCalledOnce();
+      expect(scroll.scroll).not.toHaveBeenCalled();
+    });
+
+    it('stops a partial history movement and records the next independent scroll', async () => {
+      const { host, region, depart, pop, render, container, scroll } = historyFixture();
+      host.options.update((options) => ({ ...options, behavior: { restoration: 'smooth' } }));
+      render();
+      const entry = depart(2);
+      container.scrollTop = 0;
+      pop(entry);
+      await frames(4);
+      const partial = container.scrollTop;
+      expect(partial).toBeGreaterThan(0);
+      expect(partial).toBeLessThan(180);
+      region.dispatchEvent(new Event('wheel', { bubbles: true }));
+      container.dispatchEvent(new Event('scroll'));
+      await frames(40);
+      render();
+      expect(container.scrollTop).toBe(partial);
+      expect(scroll.scroll).not.toHaveBeenCalled();
+      expect(history.state).toEqual(entry);
+      container.scrollTop = 165;
+      container.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(400);
+      expect(history.state[privateStateKey].positions.document).toEqual({
+        anchor: 'item-2',
+        displacement: -15,
       });
     });
 

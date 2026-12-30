@@ -212,6 +212,30 @@ describe('history position entry coordination', () => {
     expect(section.unique()).toBe(false);
   });
 
+  it('identifies the traversal from the Router when the browser notification was missed', () => {
+    const { coordinator, start, end } = fixture();
+    coordinator.register('section', () => null);
+    start(2, 'popstate');
+    const pending = coordinator.currentRequestId();
+    expect(pending).toBeDefined();
+    end(2);
+    expect(coordinator.visit()?.requestId).toBe(pending);
+  });
+
+  it('keeps pending and future captures alive on hash changes without a Router traversal', () => {
+    const { coordinator, browser } = fixture();
+    const section = coordinator.register('section', () => null);
+    const visit = coordinator.visit();
+    section.record(first);
+    browser.next({ pop: true, url, type: 'hashchange' });
+    vi.runOnlyPendingTimers();
+    expect(coordinator.visit()).toBe(visit);
+    expect(history.state[key].positions).toEqual({ section: first });
+    section.record(second);
+    vi.runOnlyPendingTimers();
+    expect(history.state[key].positions).toEqual({ section: second });
+  });
+
   it('allows writes to resume after rejected departure and does not treat skips as Back', () => {
     const { coordinator, start, end, next, events, browser } = fixture();
     const section = coordinator.register('section', () => null);

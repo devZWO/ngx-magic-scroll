@@ -25,7 +25,8 @@ interface Entry {
 
 export interface HistoryPositionVisit {
   readonly entry: number | undefined;
-  readonly navigationId: number | undefined;
+  /** Stable across the browser notification, Router activation and entry allocation. */
+  readonly requestId: symbol | number;
   readonly traversal: boolean;
   readonly signal: AbortSignal;
 }
@@ -73,7 +74,7 @@ function createCoordinator(view: Window, router: Router, location: Location, des
   const registrations = new Map<string, Set<() => MagicScrollPosition | null>>();
   const registrationRevision = signal(0);
   const pending = new Map<number, Map<string, MagicScrollPosition>>();
-  let browserTraversal: { readonly entry: number | undefined } | undefined;
+  let browserTraversal: { readonly entry: number | undefined; readonly token: symbol } | undefined;
   let navigation: { readonly id: number; readonly target: Entry | undefined } | undefined;
 
   function readState(): Record<string, unknown> | undefined {
@@ -147,9 +148,13 @@ function createCoordinator(view: Window, router: Router, location: Location, des
     visit.set(undefined);
   }
 
-  function activate(traversal: boolean, existing?: Entry, navigationId?: number): void {
+  function activate(
+    traversal: boolean,
+    existing?: Entry,
+    requestId: HistoryPositionVisit['requestId'] = Symbol(),
+  ): void {
     controller = new AbortController();
-    active = { entry: existing?.id, traversal, navigationId, signal: controller.signal };
+    active = { entry: existing?.id, traversal, requestId, signal: controller.signal };
     visit.set(active);
     if (existing && pending.has(existing.id)) timer = view.setTimeout(flush, WRITE_INTERVAL);
   }
@@ -174,8 +179,10 @@ function createCoordinator(view: Window, router: Router, location: Location, des
   // Location.subscribe observes browser traversal, not our replaceState calls. Router can emit
   // IgnoredSameUrlNavigation without emitting NavigationStart, so its trigger alone is not enough.
   const browserEvents = location.subscribe((event) => {
-    if (!event.pop) return;
-    browserTraversal = { entry: readEntry(event.state)?.id };
+    // Angular also marks hashchange as pop. It neither starts a Router traversal nor
+    // supersedes an earlier popstate. Input can arrive before the Router assigns an id.
+    if (!event.pop || event.type !== 'popstate') return;
+    browserTraversal = { entry: readEntry(event.state)?.id, token: Symbol() };
     pause();
   });
   const routerEvents = router.events.subscribe((event) => {
@@ -210,9 +217,10 @@ function createCoordinator(view: Window, router: Router, location: Location, des
       const sameEntry =
         current?.extras.skipLocationChange ||
         (traversal && entry && (target?.id === entry.id || browserTraversal?.entry === entry.id));
+      const requestId = traversal ? (browserTraversal?.token ?? event.id) : event.id;
       browserTraversal = undefined;
       navigation = undefined;
-      activate(traversal, sameEntry ? entry : undefined, event.id);
+      activate(traversal, sameEntry ? entry : undefined, requestId);
     } else if (event instanceof NavigationSkipped) {
       if (
         current?.trigger === 'popstate' &&
@@ -223,7 +231,7 @@ function createCoordinator(view: Window, router: Router, location: Location, des
         if (target?.id !== browserTraversal.entry) return;
         const entry = readEntry(readState());
         const matches = entry?.id === browserTraversal.entry && entry?.id !== active?.entry;
-        activate(true, matches ? entry : undefined, event.id);
+        activate(true, matches ? entry : undefined, browserTraversal.token);
       } else if (library) {
         finishReplacement();
       } else if (navigation?.id === event.id || browserTraversal) {
@@ -267,6 +275,10 @@ function createCoordinator(view: Window, router: Router, location: Location, des
 
   return {
     visit: visit.asReadonly(),
+    currentRequestId: () =>
+      browserTraversal?.token ??
+      untracked(visit)?.requestId ??
+      untracked(router.currentNavigation)?.id,
     ensureEntry,
     register(key: string, capture: () => MagicScrollPosition | null) {
       const captures = registrations.get(key) ?? new Set();

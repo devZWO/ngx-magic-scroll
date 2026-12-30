@@ -8,8 +8,9 @@
 
 - [ ] 2.1 Verify disabled and inherited options, blank and duplicate keys, separate scrollports, recreated regions and responsive rebinding. Account for simultaneous registrations without picking a winner by timing.
 - [ ] 2.2 Verify equal URLs with different offsets, copied state on a new visit, reload, malformed metadata, passive replacement, immediate Back and disabled publication. Preserve queries, history length and unrelated state.
-- [ ] 2.3 Cover destination opt-out on a reused directive, including ordinary restoration exactly once. Cover a gesture and an explicit scroll between browser notification and Router activation. Distinguish cancellation from unavailable data.
-- [ ] 2.4 Reject malformed and pre-aborted replacements during an active history restore without displacing it. Check partial movement, interruption, queued frames and the next independent scroll.
+- [ ] 2.3 Cover destination opt-out on a reused directive, including ordinary restoration exactly once.
+- [x] 2.3a Verify regional input and successful explicit scrolling between popstate and Router activation for NavigationEnd and same-URL skips. Preserve interruption across a trailing hashchange and allow the next traversal. Verify that a standalone hashchange leaves capture active.
+- [x] 2.4 Reject malformed and pre-aborted replacements during an active history restore without displacing it. Admit a valid replacement. Distinguish cancellation from unavailable data. Check partial movement, interruption, queued frames and the next independent scroll.
 
 ## 3. Readiness regression cases
 

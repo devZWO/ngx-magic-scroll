@@ -441,8 +441,7 @@ export class MagicScrollDirective {
     registration: ReturnType<HistoryPositionCoordinator['register']>;
   };
   private historyVisit?: HistoryPositionVisit;
-  private historyOverride?: HistoryPositionVisit;
-  private historyOverrideNavigation?: number;
+  private historyOverride?: HistoryPositionVisit['requestId'];
   private historyCaptureBlocked = false;
   private historyBrowserFragment = false;
   private readonly historyFallbackRevision = signal(0);
@@ -883,11 +882,7 @@ export class MagicScrollDirective {
       this.historyCaptureBlocked = false;
       if (visit.traversal) {
         this.historyCaptureBlocked = true;
-        const interrupted =
-          this.historyOverride === visit ||
-          (this.historyOverrideNavigation !== undefined &&
-            this.historyOverrideNavigation === visit.navigationId);
-        if (interrupted) {
+        if (this.historyOverride === visit.requestId) {
           this.pendingDestination = null;
           this.cancelDestinationRetry();
           return true;
@@ -909,7 +904,7 @@ export class MagicScrollDirective {
             !this.destroyRef.destroyed &&
             this.historyRegion === region &&
             region.registration.unique() &&
-            this.historyOverride !== visit;
+            this.historyOverride !== visit.requestId;
           this.historyAnchorAbsent();
           void untracked(() =>
             this.runPositionRestore(
@@ -954,12 +949,7 @@ export class MagicScrollDirective {
   }
 
   private supersedeHistoryPosition(): void {
-    const region = this.historyRegion;
-    if (!region) return;
-    this.historyOverride = region.coordinator.visit();
-    this.historyOverrideNavigation = this.historyOverride
-      ? undefined
-      : this.router.currentNavigation()?.id;
+    this.historyOverride = this.historyRegion?.coordinator.currentRequestId();
   }
 
   private prepareRouteDestination(target: string | null, browserFragmentNavigation = false): void {
@@ -1304,7 +1294,6 @@ export class MagicScrollDirective {
     position: MagicScrollPosition,
     options: MagicScrollRestorePositionOptions,
   ): Promise<MagicScrollRestorePositionResult> {
-    this.supersedeHistoryPosition();
     return this.runPositionRestore(position, options);
   }
 
@@ -1326,6 +1315,8 @@ export class MagicScrollDirective {
     }
     if (!isPositionSnapshot(position)) return Promise.resolve({ status: 'unavailable' });
 
+    // Only an admitted explicit restore may displace a waiting history request.
+    if (!historyCurrent) this.supersedeHistoryPosition();
     const { anchor, displacement } = position;
     this.positionRestore?.cancel();
     this.refreshTarget();
