@@ -62,6 +62,10 @@ export interface MagicScrollOptions {
    * are ambiguous and cannot capture or restore positions. Override the whole option, or use
    * `false` locally to disable an inherited opt-in.
    *
+   * Enable one region per physical scrollport, including after layout changes. If multiple
+   * opted-in regions share a port, competing position restores are cancelled without a
+   * fragment retry. Coordinate ordinary fragment scrolling separately.
+   *
    * Before the first movement, automatic restoration requires both a ready `scrollSource` (when
    * bound) and a measurable anchor. Let the source declare whether cached content is usable.
    * A later refresh does not replay a completed visit. Explicit `restorePosition()` can run during loading.

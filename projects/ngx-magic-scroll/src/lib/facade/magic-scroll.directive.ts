@@ -41,7 +41,7 @@ import {
   isEligibleAnchor,
   isLocalAnchor,
 } from './anchor-rules';
-import { createRestorePositionTask } from './restore-position';
+import { createRestorePositionTask, isPositionSnapshot } from './restore-position';
 import { NO_SCROLL_SOURCE, readScrollSource, ScrollSource } from './scroll-source';
 import { createWaitForAnchorTask, hasVisibleLayoutBox } from './wait-for-anchor';
 
@@ -75,19 +75,6 @@ export type MagicScrollRestorePositionResult = {
   /** `completed` is within one CSS pixel; `clamped` settled at a physical scroll limit. */
   readonly status: 'completed' | 'clamped' | 'cancelled' | 'unavailable';
 };
-
-function isPositionSnapshot(value: unknown): value is MagicScrollPosition {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'anchor' in value &&
-    typeof value.anchor === 'string' &&
-    value.anchor.length > 0 &&
-    !value.anchor.startsWith('#') &&
-    'displacement' in value &&
-    Number.isFinite(value.displacement)
-  );
-}
 
 /** Options controlling a side-effect-free wait for an anchor to become measurable. */
 export type MagicScrollWaitForAnchorOptions = {
@@ -863,11 +850,16 @@ export class MagicScrollDirective {
       if (key) {
         const coordinator = this.injector.get(HISTORY_POSITION_COORDINATOR);
         if (coordinator) {
-          const registration = coordinator.register(key, () => {
-            if (!this.historyCaptureBlocked && this.canCaptureHistory())
-              return this.capturePosition();
-            return null;
-          });
+          const registration = coordinator.register(
+            key,
+            () => {
+              if (!this.historyCaptureBlocked && this.canCaptureHistory())
+                return this.capturePosition();
+              return null;
+            },
+            () =>
+              this.scrollable() ?? this.document.scrollingElement ?? this.document.documentElement,
+          );
           this.historyRegion = { key, coordinator, registration };
         }
       }
@@ -929,7 +921,7 @@ export class MagicScrollDirective {
                 signal: visit.signal,
                 behavior: this.options().behavior.restoration === 'smooth' ? 'smooth' : 'instant',
               },
-              isCurrent,
+              { isCurrent, ownsPort: region.registration.ownsPort },
             ),
           ).then(({ status }) => {
             if (this.historyVisit !== visit || this.historyRegion !== region) return;
@@ -1315,7 +1307,7 @@ export class MagicScrollDirective {
   private runPositionRestore(
     position: MagicScrollPosition,
     options: MagicScrollRestorePositionOptions,
-    historyCurrent?: () => boolean,
+    history?: { isCurrent: () => boolean; ownsPort: (port: HTMLElement) => boolean },
   ): Promise<MagicScrollRestorePositionResult> {
     const view = this.document.defaultView;
     if (
@@ -1331,7 +1323,7 @@ export class MagicScrollDirective {
     if (!isPositionSnapshot(position)) return Promise.resolve({ status: 'unavailable' });
 
     // Only an admitted explicit restore may displace a waiting history request.
-    if (!historyCurrent) this.supersedeHistoryPosition();
+    if (!history) this.supersedeHistoryPosition();
     const { anchor, displacement } = position;
     this.positionRestore?.cancel();
     this.refreshTarget();
@@ -1355,15 +1347,16 @@ export class MagicScrollDirective {
         options.behavior === 'smooth' &&
         !view.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
       isCurrent: () =>
-        this.positionRestore === task && this.host.isConnected && (historyCurrent?.() ?? true),
-      retryReadiness: () => !!historyCurrent && !moved,
+        this.positionRestore === task && this.host.isConnected && (history?.isCurrent() ?? true),
+      retryReadiness: () => !!history && !moved,
+      ownsPort: history?.ownsPort,
       findTarget: () => {
         // Check at observer notification and frame handoff. A refresh after the first
         // movement cannot restart a history request or suspend explicit restoration.
-        if (historyCurrent && !moved && !this.historyDataReady()) return undefined;
+        if (history && !moved && !this.historyDataReady()) return undefined;
         const target = this.findPositionAnchor(anchor);
         if (
-          historyCurrent &&
+          history &&
           this.historyAnchorAbsent() &&
           (!target ||
             (target !== 'unavailable' && !hasVisibleLayoutBox(target, this.host, this.document)))

@@ -32,6 +32,8 @@ Automatic reading progress SHALL default to disabled. When enabled, the library 
 - **WHEN** a layout change rebinds a regional scrollport while restoration is pending
 - **THEN** recheck ownership before moving and retire obsolete movement on the former port
 - **AND** only the application-designated owner may automatically restore progress on a shared port
+- **AND** if two opted-in regions share the port, withhold competing saved positions without selecting a winner or triggering a fragment retry
+- **AND** changing the port during alignment cancels the obsolete operation without a fallback
 
 ### Requirement: POS-06 Automatic destination and readiness
 

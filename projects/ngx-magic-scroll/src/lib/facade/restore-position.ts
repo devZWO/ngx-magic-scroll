@@ -1,9 +1,23 @@
+import type { MagicScrollPosition } from './magic-scroll.directive';
 import type { ElementAlignment } from '../navigation/scroll-service';
 import {
   createWaitForAnchorTask,
   hasVisibleLayoutBox,
   type WaitForAnchorOptions,
 } from './wait-for-anchor';
+
+export function isPositionSnapshot(value: unknown): value is MagicScrollPosition {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'anchor' in value &&
+    typeof value.anchor === 'string' &&
+    value.anchor.length > 0 &&
+    !value.anchor.startsWith('#') &&
+    'displacement' in value &&
+    Number.isFinite(value.displacement)
+  );
+}
 
 type RestoreStatus = 'completed' | 'clamped' | 'cancelled' | 'unavailable';
 
@@ -13,6 +27,8 @@ interface RestoreTaskOptions extends Omit<WaitForAnchorOptions, 'findTarget'> {
   readonly findTarget: () => HTMLElement | 'unavailable' | undefined;
   /** A history request can lose readiness before its first actual movement. */
   readonly retryReadiness?: () => boolean;
+  /** Automatic progress must have exclusive movement authority on the measured port. */
+  readonly ownsPort?: (port: HTMLElement) => boolean;
   readonly measure: (target: HTMLElement) => ElementAlignment;
   readonly move: (scrollable: HTMLElement, top: number) => void;
   readonly finish: (alignment: ElementAlignment | undefined) => void;
@@ -94,6 +110,11 @@ export function createRestorePositionTask(options: RestoreTaskOptions) {
     const alignment = options.measure(target);
     const { scrollable, displacement, top, clamped } = alignment;
     scrollport ??= scrollable;
+    // A changed or contested port revokes automatic movement. Reporting an unavailable
+    // anchor here would start a second, competing fragment scroll on the new port.
+    if (options.ownsPort && (scrollable !== scrollport || !options.ownsPort(scrollable))) {
+      return cancel();
+    }
     if (scrollable !== scrollport || !Number.isFinite(top)) return finish('unavailable');
 
     const distance = Math.abs(top - scrollable.scrollTop);

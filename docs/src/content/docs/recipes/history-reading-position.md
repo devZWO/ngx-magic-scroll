@@ -99,6 +99,10 @@ A later refresh does not replay a completed history request. Ordinary position p
 
 Existing applications can leave `historyPosition` disabled. To migrate a region, assign one automatic owner per physical scrollport, including when a responsive layout makes two regions share one container. Remove any application callback that replays the same position on Back or Forward. Keep application state, data loading and guard decisions in the application. An opted-out region still follows ordinary fragment handling, including on a reused component.
 
+For example, a list and a preview can each resume independently on a wide screen. If a narrow layout moves both into the document, keep `historyPosition` enabled only on the list if that is where the reader should resume. Decide this when binding the destination options. Coordinate ordinary fragment scrolling separately.
+
+MagicScroll checks the current scrollport before applying a saved position. If multiple opted-in regions share it, none of their saved positions may move it. If the port changes during alignment, the old operation stops. Neither cancellation starts a fragment retry. A later layout change alone does not replay a cancelled request.
+
 Angular controls the result of a rejected departure. MagicScroll keeps the current view in place, resumes eligible measurement after settlement and does not issue a compensating navigation. It can repair its own metadata when it can identify the source. It never restores a saved copy of the entire application state.
 
 | Router cancellation policy | Integration consequence                                                                                                                                                                      |

@@ -12,6 +12,7 @@ import {
   ROUTER_CONFIGURATION,
 } from '@angular/router';
 import type { MagicScrollPosition } from '../facade/magic-scroll.directive';
+import { isPositionSnapshot } from '../facade/restore-position';
 import { isLibraryNavigation } from './linked-route-fragment';
 
 const STATE_KEY = '__ngx_magic_scroll_position';
@@ -22,6 +23,11 @@ interface Entry {
   readonly document: string;
   readonly id: number;
   readonly positions: Record<string, unknown>;
+}
+
+interface Registration {
+  readonly capture: () => MagicScrollPosition | null;
+  readonly port?: () => Element;
 }
 
 export interface HistoryPositionVisit {
@@ -40,15 +46,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function asPosition(value: unknown): MagicScrollPosition | undefined {
-  if (
-    isRecord(value) &&
-    typeof value['anchor'] === 'string' &&
-    value['anchor'].trim() !== '' &&
-    !value['anchor'].startsWith('#') &&
-    typeof value['displacement'] === 'number' &&
-    Number.isFinite(value['displacement'])
-  ) {
-    return { anchor: value['anchor'], displacement: value['displacement'] };
+  if (isRecord(value) && isPositionSnapshot(value) && value.anchor.trim() !== '') {
+    return { anchor: value.anchor, displacement: value.displacement };
   }
   return undefined;
 }
@@ -77,7 +76,7 @@ function createCoordinator(view: Window, router: Router, location: Location, des
   let active: HistoryPositionVisit | undefined;
   let controller: AbortController | undefined;
   const visit = signal<HistoryPositionVisit | undefined>(undefined);
-  const registrations = new Map<string, Set<() => MagicScrollPosition | null>>();
+  const registrations = new Map<string, Set<Registration>>();
   const registrationRevision = signal(0);
   const pending = new Map<number, Map<string, MagicScrollPosition>>();
   let browserTraversal: { readonly entry: number | undefined; readonly token: symbol } | undefined;
@@ -216,9 +215,9 @@ function createCoordinator(view: Window, router: Router, location: Location, des
         return;
       }
       if (event.navigationTrigger === 'imperative' && active && visit() === active) {
-        for (const [key, captures] of registrations) {
-          if (captures.size === 1) {
-            for (const capture of captures) record(key, capture());
+        for (const [key, group] of registrations) {
+          if (group.size === 1) {
+            for (const { capture } of group) record(key, capture());
           }
         }
         flush();
@@ -341,14 +340,14 @@ function createCoordinator(view: Window, router: Router, location: Location, des
       untracked(visit)?.requestId ??
       untracked(router.currentNavigation)?.id,
     ensureEntry,
-    register(key: string, capture: () => MagicScrollPosition | null) {
-      const captures = registrations.get(key) ?? new Set();
+    register(key: string, capture: () => MagicScrollPosition | null, port?: () => Element) {
+      const group = registrations.get(key) ?? new Set();
       // Use a distinct identity even if two callers supply the same callback.
-      const registration = () => capture();
-      captures.add(registration);
-      registrations.set(key, captures);
+      const registration = { capture, port };
+      group.add(registration);
+      registrations.set(key, group);
       const id = untracked(visit)?.entry;
-      if (captures.size > 1 && id !== undefined) {
+      if (group.size > 1 && id !== undefined) {
         const snapshots = pending.get(id);
         snapshots?.delete(key);
         if (snapshots?.size === 0) pending.delete(id);
@@ -357,10 +356,20 @@ function createCoordinator(view: Window, router: Router, location: Location, des
       registrationRevision.update((revision) => revision + 1);
       const unique = () => {
         registrationRevision();
-        return captures.size === 1 && captures.has(registration);
+        return group.size === 1 && group.has(registration);
       };
       return {
         unique,
+        ownsPort(current: HTMLElement): boolean {
+          // A responsive layout can merge independent regions between render and movement.
+          // Recheck the other ports here without choosing a winner by registration order.
+          for (const regions of registrations.values()) {
+            for (const other of regions) {
+              if (other !== registration && other.port?.() === current) return false;
+            }
+          }
+          return true;
+        },
         snapshot(current: HistoryPositionVisit): MagicScrollPosition | undefined {
           if (
             !unique() ||
@@ -379,8 +388,8 @@ function createCoordinator(view: Window, router: Router, location: Location, des
           if (unique()) record(key, value);
         },
         unregister() {
-          captures.delete(registration);
-          if (!captures.size) registrations.delete(key);
+          group.delete(registration);
+          if (!group.size) registrations.delete(key);
           registrationRevision.update((revision) => revision + 1);
         },
       };

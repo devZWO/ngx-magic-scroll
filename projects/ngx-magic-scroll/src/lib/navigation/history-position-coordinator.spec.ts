@@ -154,6 +154,26 @@ describe('history position entry coordination', () => {
     expect(history.state[key].positions.left).toEqual(second);
   });
 
+  it('gives a fresh visit with copied state its own identity even at the same URL', () => {
+    const { coordinator, next, events, end, pop } = fixture();
+    const section = coordinator.register('section', () => first);
+    section.record(first);
+    vi.advanceTimersByTime(400);
+    const original = history.state;
+    next(2, 'imperative', { state: original });
+    events.next(new NavigationStart(2, url, 'imperative'));
+    history.replaceState({ ...original, navigationId: 2 }, '', url);
+    end(2);
+    const copied = history.state;
+    expect(copied[key].id).not.toBe(original[key].id);
+    expect(copied[key].positions).toEqual({});
+    expect(copied.custom).toBe('keep');
+    pop(3, original);
+    expect(section.snapshot(coordinator.visit()!)).toEqual(first);
+    pop(4, copied);
+    expect(section.snapshot(coordinator.visit()!)).toBeUndefined();
+  });
+
   it('defers writes during a library replacement and preserves the visit and its signal', () => {
     const { coordinator, next, events, end } = fixture();
     const section = coordinator.register('section', () => null);

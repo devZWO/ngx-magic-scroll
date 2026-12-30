@@ -1,13 +1,13 @@
 ## 1. Review and scope
 
 - [x] 1.1 Record owner acceptance of [ADR 0009](../../../docs/engineering/adr/0009-history-return.md) on 2026-12-30. Keep #29, #28 and #62 independently deliverable.
-- [ ] 1.2 Reconcile the implementation of #27 with NAV-05 and POS-05 through POS-08.
-- [ ] 1.3 Review the [PR feedback](https://github.com/devZWO/ngx-magic-scroll/pull/55#pullrequestreview-6534633727) against the current branch. Record existing coverage separately from new evidence.
+- [x] 1.2 Reconcile the implementation of #27 with NAV-05 and POS-05 through POS-08.
+- [x] 1.3 Review the [PR feedback](https://github.com/devZWO/ngx-magic-scroll/pull/55#pullrequestreview-6534633727) against the current branch. Record existing coverage separately from new evidence.
 
 ## 2. Entry ownership and interruption
 
-- [ ] 2.1 Verify disabled and inherited options, blank and duplicate keys, separate scrollports, recreated regions and responsive rebinding. Account for simultaneous registrations without picking a winner by timing.
-- [ ] 2.2 Verify equal URLs with different offsets, copied state on a new visit, reload, malformed metadata, passive replacement, immediate Back and disabled publication. Preserve queries, history length and unrelated state.
+- [x] 2.1 Verify disabled and inherited options, blank and duplicate keys, separate scrollports, recreated regions and responsive rebinding. Account for simultaneous registrations without picking a winner by timing.
+- [x] 2.2 Verify equal URLs with different offsets, copied state on a new visit, reload, malformed metadata, passive replacement, immediate Back and disabled publication. Preserve queries, history length and unrelated state.
 - [x] 2.3 Cover destination opt-out on a reused directive, including ordinary restoration exactly once.
 - [x] 2.3a Verify regional input and successful explicit scrolling between popstate and Router activation for NavigationEnd and same-URL skips. Preserve interruption across a trailing hashchange and allow the next traversal. Verify that a standalone hashchange leaves capture active.
 - [x] 2.4 Reject malformed and pre-aborted replacements during an active history restore without displacing it. Admit a valid replacement. Distinguish cancellation from unavailable data. Check partial movement, interruption, queued frames and the next independent scroll.
@@ -30,5 +30,5 @@
 
 ## 5. Delivery
 
-- [ ] 5.1 Verify the interactive demo, reset, keyboard and accessibility checks. Review TSDoc, Astro guides, checked recipes, both READMEs, Unreleased notes, AI usage, Markdown index and bundled offline links against actual behavior.
-- [ ] 5.2 Link verified evidence from the matrix. Run strict OpenSpec validation, contracts:check, contracts:test, format:check and release:check. Preserve all coverage thresholds. Report results per engine and any unverified configurations. Archive only after approval.
+- [x] 5.1 Verify the interactive demo, reset, keyboard and accessibility checks. Review TSDoc, Astro guides, checked recipes, both READMEs, Unreleased notes, AI usage, Markdown index and bundled offline links against actual behavior.
+- [x] 5.2 Link verified evidence from the matrix. Run strict OpenSpec validation, contracts:check, contracts:test, format:check and release:check. Preserve all coverage thresholds. Report results per engine and any unverified configurations. Archive only after approval.

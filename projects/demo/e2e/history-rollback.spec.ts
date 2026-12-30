@@ -43,6 +43,28 @@ async function start(page: Page, policy: string) {
 const second = (page: Page) => page.getByRole('link', { name: 'Second visit' });
 const block = (page: Page) => page.getByRole('button', { name: 'Block next departure' }).click();
 
+test('Back restores the passage relative to the current reading header', async ({ page }) => {
+  await start(page, 'replace');
+  await second(page).click();
+  await expect(page.locator('#visit')).toHaveText('two');
+  await read(page, 420, 'two');
+  await page.addStyleTag({ content: '.reading-header { height: 28px; }' });
+  await page.goBack();
+  await expect(page.locator('#visit')).toHaveText('one');
+  await expect
+    .poll(async () =>
+      page.locator('#part-b').evaluate((chapter) => {
+        const header = document.querySelector('.reading-header')!.getBoundingClientRect();
+        return {
+          height: header.height,
+          displacement: chapter.getBoundingClientRect().top - header.bottom,
+        };
+      }),
+    )
+    .toEqual({ height: 28, displacement: -40 });
+  expect((await state(page)).top).toBe(312);
+});
+
 async function reject(page: Page, expected: string, nativeBlur = false) {
   const button = page.getByRole('button', { name: 'Reject' });
   await expect(button).toBeEnabled();

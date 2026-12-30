@@ -124,7 +124,7 @@ if (position) {
 Use a caller-owned `AbortController`. Restore waits for the exact public anchor, never takes focus,
 and does not write URL/history. It defaults to instant movement and respects reduced motion if
 smooth movement was requested. One CSS pixel is the tolerance for reachable targets; otherwise the
-scroll offset is clamped. The library neither stores snapshots nor tracks exact text after reflow.
+scroll offset is clamped. Explicit capture and restore leave storage to the caller. Reflow can change which text appears at a given offset.
 Use this only if the installed package exposes both methods; `scrollTo()` does not restore the
 captured distance. See the [layout-switch recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/reading-position/).
 
@@ -132,7 +132,8 @@ captured distance. See the [layout-switch recipe](https://devzwo.github.io/ngx-m
 
 When the installed `MagicScrollOptions` exposes `historyPosition`, opt in for the region via
 `[scrollOptions]="{ historyPosition: { regionKey: 'portfolio-document' } }"`. Default: `false`.
-The key must identify the logical region and be unique among simultaneously active regions. Each
+Use a stable key unique among active regions. Enable one region per scrollport, including when
+a responsive layout moves multiple panels into the same scrolling document. Each
 history entry can resume its own position without putting the offset in the URL or moving focus.
 Automatic restoration waits for usable data from a bound `scrollSource` and a measurable anchor.
 The source decides whether cached content is usable. Explicit `restorePosition()` can run during a refresh.

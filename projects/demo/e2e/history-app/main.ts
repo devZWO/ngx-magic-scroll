@@ -23,20 +23,29 @@ const reject = signal<(() => void) | null>(null);
 
 @Component({
   imports: [MagicScrollDirective],
-  styles: ['.port { height: 200px; overflow-y: auto; } article { height: 300px; }'],
+  styles: [
+    '.reader { position: relative; }',
+    '.reading-header { position: absolute; inset: 0 0 auto; background: white; }',
+    '.port { height: 200px; overflow-y: auto; }',
+    'article { height: 300px; }',
+  ],
   template: ` <output id="visit">{{ params()['visit'] }}</output>
-    <div class="port">
-      <div
-        magicScroll
-        [scrollOptions]="{
-          anchorPrefixes: ['part-'],
-          debounceTime: 50,
-          historyPosition: params()['visit'] === 'off' ? false : { regionKey: 'book' },
-        }"
-      >
-        @for (id of ['a', 'b', 'c', 'd']; track id) {
-          <article [id]="'part-' + id">Chapter {{ id }}</article>
-        }
+    <div class="reader">
+      <div class="reading-header"></div>
+      <div class="port">
+        <div
+          magicScroll
+          [scrollOptions]="{
+            anchorPrefixes: ['part-'],
+            debounceTime: 50,
+            headerSelector: '.reading-header',
+            historyPosition: params()['visit'] === 'off' ? false : { regionKey: 'book' },
+          }"
+        >
+          @for (id of ['a', 'b', 'c', 'd']; track id) {
+            <article [id]="'part-' + id">Chapter {{ id }}</article>
+          }
+        </div>
       </div>
     </div>`,
 })

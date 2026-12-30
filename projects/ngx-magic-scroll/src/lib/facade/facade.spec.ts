@@ -280,7 +280,10 @@ it('adapts omitted, plain, nested signal, resource and query sources without tru
       </div>
     </div>
     @if (showSecondRegion()) {
-      <div magicScroll [scrollOptions]="options()">
+      <div magicScroll [scrollOptions]="secondOptions() ?? options()">
+        @if (secondOptions()) {
+          <section id="item-1"></section>
+        }
         <section id="item-2"></section>
       </div>
     }`,
@@ -291,6 +294,7 @@ class Host {
   readonly overflow = signal('auto');
   readonly showLocal = signal(false);
   readonly showSecondRegion = signal(false);
+  readonly secondOptions = signal<MagicScrollOptions | undefined>(undefined);
   readonly explicitId = signal('explicit');
   readonly scroll = viewChild.required(MagicScrollDirective);
   readonly scrolls = viewChildren(MagicScrollDirective);
@@ -992,6 +996,137 @@ describe('restorePosition', () => {
         anchor: 'item-2',
         displacement: -15,
       });
+    });
+
+    function twoReadingPorts() {
+      const env = historyFixture();
+      const { host, render, container, scroll, depart } = env;
+      host.secondOptions.set({ ...host.options(), historyPosition: { regionKey: 'preview' } });
+      host.showSecondRegion.set(true);
+      render();
+      const preview = document.querySelectorAll<HTMLElement>('[magicScroll]')[1];
+      preview.style.overflowY = 'auto';
+      const other = preview.querySelector<HTMLElement>('#item-2')!;
+      configurePort(preview, other, () => 210, 265);
+      window.dispatchEvent(new Event('resize'));
+      render();
+      const entry = depart(2);
+      expect(entry[privateStateKey]).toMatchObject({
+        positions: {
+          document: { anchor: 'item-2', displacement: -30 },
+          preview: { anchor: 'item-2', displacement: -55 },
+        },
+      });
+      preview.scrollTop = container.scrollTop = 0;
+      scroll.scroll.mockClear();
+      return { ...env, entry, preview, other };
+    }
+
+    it('restores independent opted-in ports as each becomes measurable', async () => {
+      const { container, preview, entry, hide, target, pop, render, scroll } = twoReadingPorts();
+      hide();
+      pop(entry);
+      await frames();
+      expect([container.scrollTop, preview.scrollTop]).toEqual([0, 265]);
+      setLayoutBox(target);
+      render();
+      await frames();
+      expect([container.scrollTop, preview.scrollTop]).toEqual([180, 265]);
+      expect(scroll.scroll).not.toHaveBeenCalled();
+    });
+
+    it.each(['document', 'preview'])(
+      'withholds both snapshots on a shared physical port when %s becomes ready first',
+      async (first) => {
+        const { container, preview, other, target, entry, pop, render, scroll } = twoReadingPorts();
+        const late = first === 'document' ? other : target;
+        setLayoutBox(late, false);
+        pop(entry);
+        // Both keys were unique and both ports independent at registration and traversal.
+        // Merge them before the queued frame, then let the other anchor appear.
+        container.append(preview);
+        preview.style.overflowY = 'visible';
+        other.getBoundingClientRect = () => rect(314 - container.scrollTop, 100);
+        await frames();
+        setLayoutBox(late);
+        render();
+        await frames();
+        render();
+        expect(container.scrollTo).not.toHaveBeenCalled();
+        expect(preview.scrollTo).not.toHaveBeenCalled();
+        expect(scroll.scroll).not.toHaveBeenCalled();
+        expect(history.state).toEqual(entry);
+      },
+    );
+
+    it.each(['native', 'fallback'])(
+      'withholds both snapshots on a shared %s document scrollport',
+      async (kind) => {
+        const { host, container, preview, entry, pop, render, scroll } = twoReadingPorts();
+        const root = document.documentElement;
+        const previous = Object.getOwnPropertyDescriptor(document, 'scrollingElement');
+        const originalScroll = Object.getOwnPropertyDescriptor(root, 'scrollTo');
+        const move = vi.fn();
+        Object.defineProperty(document, 'scrollingElement', {
+          configurable: true,
+          value: kind === 'native' ? root : null,
+        });
+        Object.defineProperty(root, 'scrollTo', { configurable: true, value: move });
+        onTestFinished(() => {
+          if (previous) Object.defineProperty(document, 'scrollingElement', previous);
+          else Reflect.deleteProperty(document, 'scrollingElement');
+          if (originalScroll) Object.defineProperty(root, 'scrollTo', originalScroll);
+          else Reflect.deleteProperty(root, 'scrollTo');
+        });
+        host.overflow.set('visible');
+        preview.style.overflowY = 'visible';
+        render();
+        pop(entry);
+        await frames();
+        render();
+        expect(move).not.toHaveBeenCalled();
+        expect(container.scrollTo).not.toHaveBeenCalled();
+        expect(preview.scrollTo).not.toHaveBeenCalled();
+        expect(scroll.scroll).not.toHaveBeenCalled();
+      },
+    );
+
+    it('uses the newly bound port when the application leaves one owner during the wait', async () => {
+      const { host, container, preview, other, entry, pop, render, scroll, hide } =
+        twoReadingPorts();
+      hide();
+      setLayoutBox(other, false);
+      pop(entry);
+      container.append(preview);
+      preview.style.overflowY = 'visible';
+      host.options.update((options) => ({ ...options, historyPosition: false }));
+      other.getBoundingClientRect = () => rect(314 - container.scrollTop, 100);
+      setLayoutBox(other);
+      render();
+      await frames();
+      expect(preview.scrollTo).not.toHaveBeenCalled();
+      expect(container.scrollTo).toHaveBeenCalledOnce();
+      expect(container.scrollTop).toBe(265);
+      expect(scroll.scroll).not.toHaveBeenCalled();
+    });
+
+    it('cancels without fragment fallback when the bound port changes after movement', async () => {
+      const { container, region, target, entry, pop, render, scroll } = twoReadingPorts();
+      pop(entry);
+      await frames(1);
+      expect(container.scrollTop).toBe(180);
+      region.style.overflowY = 'auto';
+      configurePort(region, target, () => 320);
+      await frames();
+      render();
+      await frames();
+      expect(container.scrollTo).toHaveBeenCalledOnce();
+      expect(region.scrollTo).not.toHaveBeenCalled();
+      expect(scroll.scroll).not.toHaveBeenCalled();
+      region.scrollTop = 340;
+      region.dispatchEvent(new Event('scroll'));
+      vi.advanceTimersByTime(400);
+      expect(history.state[privateStateKey].positions.document.displacement).toBe(-20);
     });
 
     it('cancels a smooth history restore when its region key becomes ambiguous', async () => {
