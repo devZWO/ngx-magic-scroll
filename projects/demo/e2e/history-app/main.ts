@@ -59,6 +59,7 @@ class Reader {
   template: ` <button (click)="block.set(true)">Block next departure</button>
     <button [disabled]="!reject()" (click)="reject()?.()">Reject</button>
     <a routerLink="/reader/two" fragment="part-b">Second visit</a>
+    <button (click)="copyState()">Visit with copied state</button>
     <a routerLink="/reader/off" fragment="part-a">Opt out</a>
     <input aria-label="Focus witness" />
     <output id="events">{{ events() }}</output>
@@ -68,16 +69,19 @@ class App {
   readonly block = block;
   readonly reject = reject;
   readonly events = signal('');
+  private readonly router = inject(Router);
+  copyState(): void {
+    void this.router.navigateByUrl('/reader/two#part-b', { state: { ...history.state } });
+  }
   constructor() {
-    const router = inject(Router);
-    router.events.subscribe((event) => {
+    this.router.events.subscribe((event) => {
       if (event instanceof NavigationCancel) {
         // A separate state owner can edit this physical entry during rollback.
         history.replaceState({ ...history.state, concurrent: 'kept' }, '');
         this.events.update((value) => value + ' cancel');
       } else if (event instanceof NavigationSkipped) this.events.update((value) => value + ' skip');
       else if (event instanceof NavigationEnd) this.events.update((value) => value + ' end');
-      else if (event instanceof NavigationStart && router.currentNavigation()?.extras.info)
+      else if (event instanceof NavigationStart && this.router.currentNavigation()?.extras.info)
         this.events.update((value) => value + ' publication');
     });
   }
@@ -90,6 +94,8 @@ void bootstrapApplication(App, {
         {
           path: 'reader/:visit',
           component: Reader,
+          // Also exercise guard rejection on a fragment-only replacement.
+          runGuardsAndResolvers: 'always',
           canActivate: [
             () => {
               if (!block()) return true;

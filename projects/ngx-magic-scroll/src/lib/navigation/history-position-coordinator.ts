@@ -291,6 +291,7 @@ function createCoordinator(view: Window, router: Router, location: Location, des
   function finishReplacement(
     event: NavigationEnd | NavigationSkipped | NavigationCancel | NavigationError,
   ): void {
+    const ownReplacement = fragmentReplacement === event.id;
     fragmentReplacement = undefined;
     // Lazy opt-in can miss NavigationStart. A paused visit still has an active identity.
     if (
@@ -301,6 +302,15 @@ function createCoordinator(view: Window, router: Router, location: Location, des
       !hasSuccessor(event)
     ) {
       activate('new');
+    } else if (
+      ownReplacement &&
+      untracked(visit) &&
+      (event instanceof NavigationCancel || event instanceof NavigationError) &&
+      !hasSuccessor(event)
+    ) {
+      // The Router can erase our namespace on rejection. This visit never paused,
+      // so keep its signal alive and flush newer measurements after repairing it.
+      repairSource(readState());
     }
     flush();
   }
@@ -317,6 +327,19 @@ function createCoordinator(view: Window, router: Router, location: Location, des
     activate('traversal', entry?.id === source?.id ? undefined : entry, requestId);
   }
 
+  // Only repair a missing namespace after a confirmed in-place rollback.
+  // Merge into the latest state so concurrent edits survive and lost foreign data stays lost.
+  function repairSource(state: Record<string, unknown> | undefined): boolean {
+    return !!(
+      source &&
+      state &&
+      !Object.hasOwn(state, STATE_KEY) &&
+      typeof state['navigationId'] === 'number' &&
+      state['navigationId'] === router.lastSuccessfulNavigation()?.id &&
+      write(state, source)
+    );
+  }
+
   function resume(displaced = false): void {
     const state = readState();
     const entry = readEntry(state);
@@ -327,18 +350,7 @@ function createCoordinator(view: Window, router: Router, location: Location, des
       return;
     }
     if (entry) return;
-    // A confirmed in-place rollback can repair just our data, merging with
-    // concurrent edits. Never restore an old state object or rely on URL equality.
-    if (
-      !displaced &&
-      source &&
-      state &&
-      typeof state['navigationId'] === 'number' &&
-      state['navigationId'] === router.lastSuccessfulNavigation()?.id &&
-      write(state, source)
-    ) {
-      return activate('continuation', source);
-    }
+    if (!displaced && repairSource(state)) return activate('continuation', source);
     // No reliable continuity. Keep ordinary operations available and let
     // ensureEntry reserve fresh storage only if the settled state permits it.
     activate('continuation');

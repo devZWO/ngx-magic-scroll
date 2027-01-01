@@ -28,6 +28,7 @@ const second = { anchor: 'project', displacement: -520.5 };
 type BrowserEvent = Parameters<Parameters<Location['subscribe']>[0]>[0];
 
 const publication = {
+  state: { [MAGIC_SCROLL_ORIGIN_KEY]: MAGIC_SCROLL_ORIGIN_SCROLL_SPY },
   info: { [MAGIC_SCROLL_ORIGIN_KEY]: MAGIC_SCROLL_ORIGIN_SCROLL_SPY },
   replaceUrl: true,
 };
@@ -36,6 +37,7 @@ function fixture(inFlight: boolean | 'publication' = false) {
   const events = new Subject<Event>();
   const browser = new Subject<BrowserEvent>();
   const currentNavigation = signal<Navigation | null>(null);
+  const lastSuccessfulNavigation = signal<Navigation | null>(null);
   const next = (id: number, trigger: Navigation['trigger'], extras: Navigation['extras'] = {}) => {
     const tree = new UrlTree();
     currentNavigation.set({
@@ -53,9 +55,9 @@ function fixture(inFlight: boolean | 'publication' = false) {
     providers: [
       {
         provide: Router,
-        useValue: { currentNavigation, events } satisfies Pick<
+        useValue: { currentNavigation, lastSuccessfulNavigation, events } satisfies Pick<
           Router,
-          'currentNavigation' | 'events'
+          'currentNavigation' | 'lastSuccessfulNavigation' | 'events'
         >,
       },
       {
@@ -75,6 +77,7 @@ function fixture(inFlight: boolean | 'publication' = false) {
     );
   }
   function end(id: number) {
+    lastSuccessfulNavigation.set(currentNavigation());
     events.next(new NavigationEnd(id, url, url));
     currentNavigation.set(null);
     coordinator.ensureEntry();
@@ -233,7 +236,7 @@ describe('history position entry coordination', () => {
     const original = coordinator.visit();
     const state = history.state;
     section.record(first);
-    next(2, 'imperative', { info: { [MAGIC_SCROLL_ORIGIN_KEY]: MAGIC_SCROLL_ORIGIN_SCROLL_SPY } });
+    next(2, 'imperative', publication);
     events.next(new NavigationStart(2, url, 'imperative'));
     section.record(second);
     vi.runOnlyPendingTimers();
@@ -421,17 +424,42 @@ describe('history position entry coordination', () => {
   it('settles private replacements that fail or skip, then flushes pending changes', () => {
     const { coordinator, next, events } = fixture();
     const section = coordinator.register('section', () => null);
-    const info = { [MAGIC_SCROLL_ORIGIN_KEY]: MAGIC_SCROLL_ORIGIN_SCROLL_SPY };
     for (const event of [
       new NavigationError(2, url, Error('failed')),
       new NavigationSkipped(3, url, '', NavigationSkippedCode.IgnoredSameUrlNavigation),
     ]) {
-      next(event.id, 'imperative', { info });
+      next(event.id, 'imperative', publication);
       events.next(new NavigationStart(event.id, url));
       section.record(event.id === 2 ? first : second);
       events.next(event);
       expect(history.state[key].positions.section).toEqual(event.id === 2 ? first : second);
     }
+  });
+
+  it.each([
+    ['traversal', NavigationCancellationCode.GuardRejected],
+    ['redirect', NavigationCancellationCode.Redirect],
+    ['supersession', NavigationCancellationCode.SupersededByNewNavigation],
+    ['different entry', NavigationCancellationCode.GuardRejected],
+    ['foreign namespace', NavigationCancellationCode.GuardRejected],
+  ] as const)('withholds publication repair on %s', (scenario, code) => {
+    const { coordinator, next, events, browser, end } = fixture(true);
+    end(1);
+    const section = coordinator.register('section', () => first);
+    next(2, 'imperative', publication);
+    events.next(new NavigationStart(2, url));
+    section.record(second);
+    const state = {
+      navigationId: scenario === 'different entry' ? 3 : 1,
+      ...(scenario === 'foreign namespace' && { [key]: { document: 'other' } }),
+    };
+    history.replaceState(state, '');
+    if (scenario === 'traversal') browser.next({ pop: true, type: 'popstate', state, url });
+    const writes = vi.spyOn(history, 'replaceState');
+    events.next(new NavigationCancel(2, url, 'interrupted', code));
+    vi.runOnlyPendingTimers();
+    expect(writes).not.toHaveBeenCalled();
+    expect(history.state).toEqual(state);
   });
 
   it('handles a cancellation when created during navigation', () => {

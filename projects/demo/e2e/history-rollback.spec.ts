@@ -109,6 +109,57 @@ async function reject(page: Page, expected: string, nativeBlur = false) {
   expect(nativeBlur ? ['INPUT', 'BODY'] : ['INPUT']).toContain(result.active);
 }
 
+test('a push with copied state after publication keeps Back and Forward independent', async ({
+  page,
+}) => {
+  await start(page, 'replace');
+  await read(page, 655, 'one');
+  await expect(page).toHaveURL(/#part-c$/);
+  const source = await state(page);
+  await page.getByRole('button', { name: 'Visit with copied state' }).click();
+  await expect(page.locator('#visit')).toHaveText('two');
+  await expect.poll(async () => (await state(page)).top).toBe(300);
+  await read(page, 420, 'two');
+  const destination = await state(page);
+  expect(destination.entry).not.toBe(source.entry);
+  expect(destination.length).toBe(source.length + 1);
+  await page.goBack();
+  await expect
+    .poll(() => state(page))
+    .toMatchObject({ entry: source.entry, top: 655, marker: 'one' });
+  await page.goForward();
+  await expect
+    .poll(() => state(page))
+    .toMatchObject({ entry: destination.entry, top: 420, marker: 'two' });
+});
+
+test('rejecting a publication preserves the visit and later reading progress', async ({ page }) => {
+  await start(page, 'replace');
+  const source = await state(page);
+  await block(page);
+  await page.locator('.port').evaluate((port) => (port.scrollTop = 655));
+  await reject(page, 'publication cancel');
+  await expect(page).toHaveURL(/#part-b$/);
+  expect(await state(page)).toMatchObject({
+    entry: source.entry,
+    top: 655,
+    length: source.length,
+    concurrent: 'kept',
+  });
+  await read(page, 685, 'later');
+  await second(page).click();
+  await expect(page.locator('#visit')).toHaveText('two');
+  await page.goBack();
+  await expect
+    .poll(() => state(page))
+    .toMatchObject({
+      entry: source.entry,
+      top: 685,
+      marker: 'later',
+      concurrent: 'kept',
+    });
+});
+
 for (const policy of ['replace', 'computed']) {
   for (const direction of ['back', 'forward'] as const) {
     test(

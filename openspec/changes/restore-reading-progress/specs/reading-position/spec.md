@@ -21,6 +21,12 @@ Automatic reading progress SHALL default to disabled. When enabled, the library 
 - **THEN** keep the latest eligible measurement with the source entry without writing it into the destination
 - **AND** a passive replacement of the same entry retains progress without creating another entry
 
+#### Scenario: Application navigation after publication
+
+- **WHEN** an application pushes a new entry with state copied from a library fragment replacement
+- **THEN** assign the new visit its own identity and keep each entry's progress independent on Back and Forward
+- **AND** neither a persisted marker nor replacement options inherited by a Router redirect establish an internal fragment update
+
 #### Scenario: First opt-in during fragment publication
 
 - **WHEN** the first region opts in during a library fragment replacement
@@ -121,6 +127,13 @@ If the original view remains active, the library SHALL preserve the current read
 - **WHEN** the Router replaces state but the source visit is reliably identified
 - **THEN** resume that association, prefer current measurements and retain valid snapshots for temporarily unmeasurable regions
 - **AND** merge only owned metadata into the latest state without recreating lost foreign data
+
+#### Scenario: Fragment publication rejected in place
+
+- **WHEN** a guard rejects a library fragment replacement and the Router drops progress metadata on the confirmed current entry
+- **THEN** restore only the owned metadata in the latest state and retain the visit, its abort signal and any newer measurements
+- **AND** a later independent scroll can be saved and resumed on Back without replaying the rejected fragment
+- **AND** do not repair a different entry, an unresolved traversal or a navigation awaiting its successor
 
 #### Scenario: Compensating traversal
 

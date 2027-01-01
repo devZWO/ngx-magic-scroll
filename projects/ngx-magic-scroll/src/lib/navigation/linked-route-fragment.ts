@@ -41,17 +41,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
-/** Returns whether a navigation was initiated by this library rather than the user. */
-export function isLibraryNavigation(nav: Navigation | null | undefined): boolean {
-  if (!nav) return false;
+function hasOrigin(value: unknown): boolean {
+  return isRecord(value) && value[MAGIC_SCROLL_ORIGIN_KEY] === MAGIC_SCROLL_ORIGIN_SCROLL_SPY;
+}
 
-  const info = nav.extras?.info;
-  const state = nav.extras?.state;
+/**
+ * Match the writer's current replacement. An application can copy persisted state,
+ * and Angular forwards info and replaceUrl to a guard redirect without the original state.
+ */
+export function isLibraryNavigation(nav: Navigation | null | undefined): boolean {
   return (
-    (isRecord(info) && info[MAGIC_SCROLL_ORIGIN_KEY] === MAGIC_SCROLL_ORIGIN_SCROLL_SPY) ||
-    (nav.trigger !== 'popstate' &&
-      isRecord(state) &&
-      state[MAGIC_SCROLL_ORIGIN_KEY] === MAGIC_SCROLL_ORIGIN_SCROLL_SPY)
+    nav?.trigger === 'imperative' &&
+    nav.extras?.replaceUrl === true &&
+    !nav.extras.skipLocationChange &&
+    hasOrigin(nav.extras.info) &&
+    hasOrigin(nav.extras.state)
   );
 }
 

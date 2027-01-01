@@ -37,6 +37,12 @@ import {
   MAGIC_SCROLL_ORIGIN_SCROLL_SPY,
 } from '../navigation/linked-route-fragment';
 
+const publicationExtras = {
+  replaceUrl: true,
+  info: { [MAGIC_SCROLL_ORIGIN_KEY]: MAGIC_SCROLL_ORIGIN_SCROLL_SPY },
+  state: { [MAGIC_SCROLL_ORIGIN_KEY]: MAGIC_SCROLL_ORIGIN_SCROLL_SPY },
+};
+
 const rect = (top: number, height = 30) => ({
   top,
   bottom: top + height,
@@ -3857,11 +3863,7 @@ it('keeps a pending reset when an earlier scroll-spy write starts', async () => 
   await host.scroll().resetToStartAfter(() => true);
 
   const url = '/test?query=1#item-2';
-  router.setNavigation(
-    { info: { [MAGIC_SCROLL_ORIGIN_KEY]: MAGIC_SCROLL_ORIGIN_SCROLL_SPY } },
-    'imperative',
-    1,
-  );
+  router.setNavigation(publicationExtras, 'imperative', 1);
   router.events.next(new NavigationStart(1, url, 'imperative'));
   router.events.next(new NavigationEnd(1, url, url));
   render();
@@ -3906,7 +3908,7 @@ it('restores only completed external fragment navigations and does not repeat th
   render();
   const end = (id: number, url: string) => router.events.next(new NavigationEnd(id, url, url));
   end(1, '/test?query=1#item-1');
-  router.setNavigation({ info: { __ngx_magic_scroll_origin: 'scroll-spy' } }, 'imperative', 2);
+  router.setNavigation(publicationExtras, 'imperative', 2);
   routeFragment.next('item-2');
   render();
   end(2, '/test?query=1#item-2');
@@ -6712,10 +6714,10 @@ describe('subsequent router fragment navigation', () => {
     const routeFragment = new BehaviorSubject<string | null>('item-1');
     const scroll = { scroll: vi.fn(() => true) };
     const navSignal = signal<{
-      extras: { info: Record<string, string> };
+      extras: typeof publicationExtras;
       trigger: string;
     } | null>({
-      extras: { info: { __ngx_magic_scroll_origin: 'scroll-spy' } },
+      extras: publicationExtras,
       trigger: 'imperative',
     });
     const router = {

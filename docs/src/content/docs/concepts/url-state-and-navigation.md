@@ -174,7 +174,7 @@ After a successful external fragment navigation, `MagicScrollDirective` restores
 
 When a same-document fragment change targets an element natively and the scroll container uses CSS `scroll-behavior: smooth`, the directive redirects that animation to the reading line instead of interrupting it with an instant jump. A newer fragment destination can redirect the same animation. Outside an active native animation, ordinary router links continue to use `behavior.restoration`.
 
-To prevent feedback loops between user-driven router navigations and the automatic scroll-spy, the library uses internal origin discrimination:
+MagicScroll recognizes its own fragment replacements to avoid a second scroll. A new application navigation may copy the previous entry’s state and still request a different destination. A guard may also redirect a fragment update to another page. Both destinations follow ordinary navigation rules.
 
 ```mermaid
 graph TD

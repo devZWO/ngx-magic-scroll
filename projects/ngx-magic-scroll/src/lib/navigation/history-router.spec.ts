@@ -1,16 +1,19 @@
 import { BrowserPlatformLocation, Location, PlatformLocation } from '@angular/common';
 import { TestBed } from '@angular/core/testing';
 import {
+  NavigationCancel,
   NavigationSkipped,
   NavigationEnd,
   provideRouter,
   Router,
   withRouterConfig,
   type RouterConfigOptions,
+  type UrlTree,
 } from '@angular/router';
 import { filter, firstValueFrom, Subject } from 'rxjs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { HISTORY_POSITION_COORDINATOR } from './history-position-coordinator';
+import { linkedRouteFragment, MAGIC_SCROLL_ORIGIN_KEY } from './linked-route-fragment';
 
 const key = '__ngx_magic_scroll_position';
 const reading = { anchor: 'chapter', displacement: -85 };
@@ -18,6 +21,7 @@ const reading = { anchor: 'chapter', displacement: -85 };
 // Keep Angular's actual state manager and browser writes. TestBed normally supplies
 // a mock platform location backed by a different history than the directive sees.
 async function setup(config: RouterConfigOptions) {
+  const sourceGuard = vi.fn<() => boolean | UrlTree>(() => true);
   const guard = new Subject<boolean>();
   const started = new Subject<void>();
   TestBed.configureTestingModule({
@@ -25,7 +29,12 @@ async function setup(config: RouterConfigOptions) {
       { provide: PlatformLocation, useClass: BrowserPlatformLocation },
       provideRouter(
         [
-          { path: 'source', children: [] },
+          {
+            path: 'source',
+            children: [],
+            runGuardsAndResolvers: 'always',
+            canActivate: [sourceGuard],
+          },
           { path: 'winner', children: [] },
           { path: 'reject', children: [], canActivate: [() => false] },
           {
@@ -62,7 +71,7 @@ async function setup(config: RouterConfigOptions) {
   const coordinator = TestBed.inject(HISTORY_POSITION_COORDINATOR)!;
   const capture = vi.fn<() => typeof reading | null>(() => reading);
   const region = coordinator.register('reading', capture);
-  return { router, coordinator, capture, region, started };
+  return { router, coordinator, capture, region, started, sourceGuard, guard };
 }
 
 afterEach(() => {
@@ -215,4 +224,151 @@ it('degrades after a rejected repair and can capture on the next visit', async (
   coordinator.ensureEntry();
   expect(history.state[key].id).toBeDefined();
   expect(history.state[key].positions).toEqual({});
+});
+
+// Publish through the real writer. A manually tagged navigation cannot exercise the
+// difference between the current navigation's extras and a later copy of history.state.
+async function publicationFixture(config: RouterConfigOptions = {}) {
+  const env = await setup(config);
+  const { router, coordinator, region } = env;
+  const writer = TestBed.runInInjectionContext(() => linkedRouteFragment());
+  const original = coordinator.visit()!;
+  const record = (value: typeof reading) => {
+    vi.useFakeTimers();
+    try {
+      region.record(value);
+      vi.runOnlyPendingTimers();
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+  record(reading);
+  const ended = () => firstValueFrom(router.events.pipe(filter((e) => e instanceof NavigationEnd)));
+  const publish = async (rejected = false) => {
+    const settled = rejected
+      ? firstValueFrom(router.events.pipe(filter((e) => e instanceof NavigationCancel)))
+      : ended();
+    writer.setScrollSpy('published');
+    TestBed.tick();
+    await settled;
+  };
+  const traverse = async (direction: 'back' | 'forward') => {
+    const settled = ended();
+    history[direction]();
+    await settled;
+    const visit = coordinator.visit()!;
+    expect(visit.traversal).toBe(true);
+    return region.snapshot(visit);
+  };
+  return { ...env, original, record, publish, traverse, writer };
+}
+
+const later = { anchor: 'later', displacement: -27 };
+
+it.each([false, true])(
+  'isolates an application push after publication (copy marker: %s)',
+  async (copyMarker) => {
+    const { router, coordinator, original, publish, traverse, record, capture } =
+      await publicationFixture();
+    await publish();
+    expect(coordinator.visit()).toBe(original);
+    expect(history.state[MAGIC_SCROLL_ORIGIN_KEY]).toBeDefined();
+    const state = { ...history.state };
+    if (!copyMarker) delete state[MAGIC_SCROLL_ORIGIN_KEY];
+    await router.navigateByUrl('/winner', { state });
+    coordinator.ensureEntry();
+    expect(history.state.old).toBe('application');
+    expect(history.state[key].id).not.toBe(original.entry);
+    expect(history.state[key].positions).toEqual({});
+    expect(original.signal.aborted).toBe(true);
+    capture.mockReturnValue(later);
+    record(later);
+    expect(await traverse('back')).toEqual(reading);
+    expect(await traverse('forward')).toEqual(later);
+  },
+);
+
+it.each(['deferred', 'eager'] as const)(
+  'keeps the visit writable after a guard rejects publication (%s)',
+  async (urlUpdateStrategy) => {
+    const { router, coordinator, original, publish, traverse, capture, sourceGuard, record } =
+      await publicationFixture({ urlUpdateStrategy });
+    const unsubscribe = TestBed.inject(Location).onUrlChange(() => {
+      history.replaceState({ ...history.state, concurrent: 'keep' }, '');
+    });
+    const replace = vi.spyOn(history, 'replaceState');
+    sourceGuard.mockReturnValueOnce(false);
+    await publish(true);
+    unsubscribe();
+    expect(replace.mock.calls.some(([state]) => state.navigationId && !state[key])).toBe(true);
+    expect(router.url).toBe('/source#chapter');
+    expect(coordinator.visit()).toBe(original);
+    expect(original.signal.aborted).toBe(false);
+    expect(history.state).toMatchObject({
+      concurrent: 'keep',
+      [key]: { id: original.entry, positions: { reading } },
+    });
+    expect(history.state.old).toBeUndefined();
+    record(later);
+    expect(history.state[key].positions.reading).toEqual(later);
+    capture.mockReturnValue(null);
+    await router.navigateByUrl('/winner');
+    coordinator.ensureEntry();
+    expect(await traverse('back')).toEqual(later);
+  },
+);
+
+it('does not mistake an application replacement with copied state for a publication', async () => {
+  const { router, coordinator, original, publish } = await publicationFixture();
+  await publish();
+  await router.navigateByUrl('/winner', { replaceUrl: true, state: { ...history.state } });
+  coordinator.ensureEntry();
+  expect(original.signal.aborted).toBe(true);
+  expect(history.state[key].id).not.toBe(original.entry);
+  expect(history.state[key].positions).toEqual({});
+});
+
+it('treats a guard redirect from a publication as a new destination', async () => {
+  const { router, coordinator, original, publish, sourceGuard } = await publicationFixture();
+  sourceGuard.mockReturnValueOnce(router.parseUrl('/winner'));
+  await publish();
+  coordinator.ensureEntry();
+  expect(router.url).toBe('/winner');
+  expect(original.signal.aborted).toBe(true);
+  expect(history.state[key].id).not.toBe(original.entry);
+  expect(history.state[key].positions).toEqual({});
+});
+
+it('defers a second publication while a copied-state application push awaits its guard', async () => {
+  const { router, coordinator, original, publish, started, guard, writer } =
+    await publicationFixture();
+  await publish();
+  const waiting = firstValueFrom(started);
+  const departure = router.navigateByUrl('/wait', { state: { ...history.state } });
+  await waiting;
+  writer.setScrollSpy('obsolete');
+  TestBed.tick();
+  guard.next(true);
+  expect(await departure).toBe(true);
+  coordinator.ensureEntry();
+  expect(router.url).toBe('/wait');
+  expect(history.state[key].id).not.toBe(original.entry);
+});
+
+it('flushes the newest measurement after a publication error without replacing the visit', async () => {
+  const { coordinator, original, region, router, writer, sourceGuard } = await publicationFixture();
+  const navigate = vi.spyOn(router, 'navigateByUrl');
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  const remove = TestBed.inject(Location).onUrlChange(() => region.record(later));
+  const error = Error('cannot publish');
+  sourceGuard.mockImplementationOnce(() => {
+    throw error;
+  });
+  writer.setScrollSpy('failed');
+  TestBed.tick();
+  await expect(navigate.mock.results[0].value).rejects.toBe(error);
+  remove();
+  expect(log).toHaveBeenCalledWith(expect.any(String), error);
+  expect(coordinator.visit()).toBe(original);
+  expect(history.state[key]).toMatchObject({ id: original.entry, positions: { reading: later } });
 });

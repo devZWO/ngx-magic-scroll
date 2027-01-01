@@ -107,6 +107,10 @@ For example, a list and a preview can each resume independently on a wide screen
 
 MagicScroll checks the current scrollport before applying a saved position. If multiple opted-in regions share it, none of their saved positions may move it. If the port changes during alignment, the old operation stops. Neither cancellation starts a fragment retry. A later layout change alone does not replay a cancelled request.
 
+After scrolling publishes a fragment, a new application navigation can carry a copy of `history.state`. The new entry gets its own reading position. Pass only the application fields you need and let MagicScroll manage its private metadata.
+
+If a guard rejects just the fragment update, the reader stays in place. When Angular removes the metadata and the original entry can be confirmed, MagicScroll repairs its own progress and continues tracking. A later scroll can then set the position for the next Back.
+
 Angular controls the result of a rejected departure. MagicScroll keeps the current view in place, resumes eligible measurement after settlement and does not issue a compensating navigation. It can repair its own metadata when it can identify the source. It never restores a saved copy of the entire application state.
 
 | Router cancellation policy | Integration consequence                                                                                                                                                                      |

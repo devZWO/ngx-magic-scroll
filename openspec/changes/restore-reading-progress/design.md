@@ -16,6 +16,10 @@ The private coordinator owns entry identity, traversal correlation and bounded w
 
 The directive owns its current region, target and outstanding movement. Correlate interruptions from the browser event onward, including the gap before Router activation. Resolve destination options after rendering. A reused region that opts out must still receive its normal fragment. Validate a replacement before retiring a valid restore. Reuse POS-01 through POS-04 for identity, geometry and lifetime. Keep one shared definition of a usable position. Validate the storage envelope separately.
 
+A fragment publication replaces the current entry. The writer tags both the transient navigation information and the state it writes. Check both on an imperative replacement. A subsequent application push can carry copied state, and a guard redirect can inherit the transient information and replacement flag. Neither alone proves that the writer owns a navigation.
+
+If a guard rejects the publication in place, the original visit remains active. When the current Router ID confirms the source and its namespace is missing, merge the owned progress into the latest state and flush pending measurements. Preserve the visit and its abort signal. A paused traversal or a redirect has its own settlement path.
+
 ### Gate only automatic progress on declared readiness
 
 Use existing `scrollSource` semantics. A consumer may expose a usable cache or wait for a successful refresh. Recheck both the source and current target at movement time. A stale DOM node can already be visible. Avoid an eager first jump followed by correction. Respect `isAnchorAbsent` for definitive application knowledge. A consumer should keep unavailable data unready, expose failure in its own UI and allow retry or cancellation. No additional policy flag, timeout override or global scroll setting.

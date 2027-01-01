@@ -29,6 +29,8 @@
 - [x] 4.4 Cover a temporarily unmeasurable region, safe reassociation, failed history writes and recovery on the next visit. Recheck stale debounce callbacks after teardown. Synchronize on events and readiness without fixed sleeps.
 - [x] 4.5 Exercise first opt-in during fragment publication, including skip, failure, supersession and overlap with a paused traversal.
 - [x] 4.6 Distinguish transient target loss after movement from confirmed absence. Cover rejected and already-visible scroll targets and scrollbar input before both activation paths.
+- [x] 4.7 Publish a real fragment, then push an application entry with copied state. Check separate positions on Back and Forward. Cover a copied-state replacement, pending guard and redirect.
+- [x] 4.8 Reject a fragment publication under both URL update strategies. Check in-place repair, concurrent edits, the original abort signal, a newer measurement during failure and a later successful return. Withhold repair during traversal or when ownership is uncertain.
 
 ## 5. Delivery
 

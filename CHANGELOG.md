@@ -13,7 +13,7 @@
 
 ### Integrating reading history (#27)
 
-No migration is required when `historyPosition` is off. When enabling it, assign one owner per scrollport, bind `scrollSource` to usable data and retire any competing Back/Forward scroll handler for that region. A rejected departure resumes tracking without replaying a fragment. Angular still controls history rollback. Review the [integration and migration notes](https://devzwo.github.io/ngx-magic-scroll/recipes/history-reading-position/#integrating-with-the-router) for overlapping restoration, guard cancellation and browser defaults.
+No migration is required when `historyPosition` is off. When enabling it, assign one owner per scrollport, bind `scrollSource` to usable data and retire any competing Back/Forward scroll handler for that region. A new visit keeps its own position even when the application copies history state. If a guard rejects a fragment update on the same entry, tracking continues without replaying the fragment. Angular still controls history rollback. Review the [integration and migration notes](https://devzwo.github.io/ngx-magic-scroll/recipes/history-reading-position/#integrating-with-the-router) for overlapping restoration, guard cancellation and browser defaults.
 
 ## Release v1.6.0 (2026-12-23)
 
