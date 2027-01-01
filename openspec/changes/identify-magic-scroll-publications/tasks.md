@@ -14,6 +14,8 @@
 - [x] 3.1 Add the local navigation demo, explicit-action attribution, closed-section and local-target cases, instructions and reset.
 - [x] 3.2 Add Playwright coverage for the four comparison flows, keyboard operation, settled URL/history/scroll/focus state and separate AXE checks.
 - [x] 3.3 Replace the history app's `extras.info` heuristic with the public predicate and record results per navigation; verify guards, redirects, copied state and traversal without changing existing rollback behavior.
+- [x] 3.4 Repeat a real app link, then change a query parameter with the same fragment. Verify a single successful action, guard rejection, resolver error and a redirect with inherited information.
+- [x] 3.5 Keep scroll and focus probes active through the compensating skip on rejected Back and Forward with computed rollback.
 
 ## 4. Consumer documentation and delivery
 

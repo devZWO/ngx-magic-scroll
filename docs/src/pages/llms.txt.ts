@@ -30,7 +30,7 @@ export const GET: APIRoute = () => {
 - Use \`isMagicScrollPublication(router.currentNavigation())\` only synchronously at \`NavigationStart\` and only when the installed package declarations export the function.
 - \`true\` identifies a qualifying Magic Scroll fragment-publication attempt, including one a guard later rejects; it does not identify the cause or success.
 - \`false\` is not an instruction to open, scroll, focus, or navigate. Do not infer publication origin from URL equality or reproduce private marker fields.
-- Older installations should handle only explicit application actions. Attribute a deliberate action to its navigation ID and count it only after the matching successful \`NavigationEnd\`.
+- Older installations should handle only explicit application actions. For an app link, use \`RouterLink\` with a link-specific \`[info]\` object. At \`NavigationEnd\` check the successful navigation ID, object identity and final destination. A skipped click must never claim a later query change.
 - [URL and navigation concept](/ngx-magic-scroll/concepts/url-state-and-navigation.md): Event matrix and limits.
 - [Fragment publication recipe](/ngx-magic-scroll/recipes/scroll-to-anchor.md#classify-fragment-publication): Complete typed Router observer.
 

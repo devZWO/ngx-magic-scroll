@@ -166,6 +166,33 @@ test('scrolling to a local target publishes its public ancestor', async ({ page 
   await resetDemo(page);
 });
 
+test('a repeated app link cannot claim a later query change with the same fragment', async ({
+  page,
+}) => {
+  await openDemo(page);
+  const link = page.getByRole('link', { name: 'Visit the closed section through an app link' });
+  await link.click();
+  await expect(count(page)).toHaveText('1');
+  await aligned(page, '#eintrag-closed', '.viewport');
+  const length = await page.evaluate(() => history.length);
+  await link.click();
+  await expect(count(page)).toHaveText('1');
+  await expect(eventList(page).getByRole('listitem')).toHaveCount(1);
+
+  await page.getByText('Navigation behavior', { exact: true }).click();
+  const delay = page.getByLabel('Leave delay (ms)');
+  await delay.fill('50');
+  await expect(page).toHaveURL(/leaveDelay=50#eintrag-closed$/);
+  await expect(eventList(page).getByRole('listitem').last()).toContainText(
+    'leaveDelay=50#eintrag-closed: other navigation',
+  );
+  await expect(count(page)).toHaveText('1');
+  await expect(closedSection(page)).toHaveJSProperty('open', false);
+  await expect(delay).toBeFocused();
+  await aligned(page, '#eintrag-closed', '.viewport');
+  expect(await page.evaluate(() => history.length)).toBe(length);
+});
+
 test('an app link to the same fragment is not a publication and counts only after success', async ({
   page,
 }) => {

@@ -11,10 +11,7 @@ import {
 import { rxResource, takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import {
   ActivatedRoute,
-  NavigationCancel,
   NavigationEnd,
-  NavigationError,
-  NavigationSkipped,
   NavigationStart,
   Router,
   RouterLink,
@@ -402,11 +399,6 @@ interface PublicationNavigationEvent {
   readonly isPublication: boolean;
 }
 
-interface PendingExplicitLinkAction {
-  readonly fragment: string;
-  readonly navigationId?: number;
-}
-
 @Component({
   imports: [
     RouterLink,
@@ -434,13 +426,17 @@ interface PendingExplicitLinkAction {
     <section class="publication-demo" aria-labelledby="publication-demo-title">
       <h2 id="publication-demo-title">Classify fragment navigation</h2>
       <p>
-        This observer starts only while this example is open. Reset to Entry start before each
-        comparison so every action navigates to a different fragment.
+        This example observes navigation starts while it is open. Only a successful visit through
+        the app link increments the counter. Reset before comparing different actions.
       </p>
       <ol>
         <li>Scroll past the closed section to observe a passive publication.</li>
         <li>Reset, then choose either scroll action to publish the closed section's public ID.</li>
         <li>Reset, then use the app link to visit that same public fragment deliberately.</li>
+        <li>
+          Follow the link again, then change Leave delay under Navigation behavior. The counter
+          stays at one.
+        </li>
       </ol>
       <div class="publication-actions" aria-label="Publication comparison actions">
         <button type="button" (click)="resetPublicationComparison()">Reset comparison</button>
@@ -452,9 +448,9 @@ interface PendingExplicitLinkAction {
         </button>
         <a
           [routerLink]="['/navigation']"
-          fragment="eintrag-closed"
+          [fragment]="closedLink.fragment"
+          [info]="closedLink"
           queryParamsHandling="preserve"
-          (click)="trackExplicitLinkAction($event)"
           >Visit the closed section through an app link</a
         >
       </div>
@@ -592,7 +588,7 @@ export class NavigationExample {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
-  private readonly pendingExplicitLink = signal<PendingExplicitLinkAction | null>(null);
+  readonly closedLink = { fragment: 'eintrag-closed' } as const;
   readonly scroll = viewChild.required(MagicScrollDirective);
   readonly publicationEvents = signal<readonly PublicationNavigationEvent[]>([]);
   readonly lastPublication = signal<PublicationNavigationEvent | null>(null);
@@ -609,52 +605,17 @@ export class NavigationExample {
         } satisfies PublicationNavigationEvent;
         this.lastPublication.set(observation);
         this.publicationEvents.update((events) => [...events, observation].slice(-8));
-
-        const pending = this.pendingExplicitLink();
-        if (!pending) return;
+      } else if (event instanceof NavigationEnd) {
+        // RouterLink supplies the action with the navigation. A skipped click leaves nothing pending.
+        const completed = this.router.lastSuccessfulNavigation();
         if (
-          pending.navigationId === undefined &&
-          this.router.parseUrl(event.url).fragment === pending.fragment
+          completed?.id === event.id &&
+          completed.extras.info === this.closedLink &&
+          completed.finalUrl?.fragment === this.closedLink.fragment
         ) {
-          this.pendingExplicitLink.set({ ...pending, navigationId: event.id });
-        } else if (pending.navigationId !== event.id) {
-          this.pendingExplicitLink.set(null);
-        }
-        return;
-      }
-
-      const pending = this.pendingExplicitLink();
-      if (!pending) return;
-      if (event instanceof NavigationEnd && pending.navigationId === event.id) {
-        if (this.router.parseUrl(event.urlAfterRedirects).fragment === pending.fragment) {
           this.deliberateActionCount.update((count) => count + 1);
         }
-        this.pendingExplicitLink.set(null);
-      } else if (
-        (event instanceof NavigationCancel || event instanceof NavigationError) &&
-        pending.navigationId === event.id
-      ) {
-        this.pendingExplicitLink.set(null);
-      } else if (
-        event instanceof NavigationSkipped &&
-        (pending.navigationId === event.id ||
-          (pending.navigationId === undefined &&
-            this.router.parseUrl(event.url).fragment === pending.fragment))
-      ) {
-        this.pendingExplicitLink.set(null);
       }
-    });
-  }
-
-  trackExplicitLinkAction(event: MouseEvent): void {
-    if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
-      return;
-    const navigation = this.router.currentNavigation();
-    this.pendingExplicitLink.set({
-      fragment: 'eintrag-closed',
-      ...(navigation?.extractedUrl.fragment === 'eintrag-closed'
-        ? { navigationId: navigation.id }
-        : {}),
     });
   }
 
@@ -669,7 +630,6 @@ export class NavigationExample {
   }
 
   resetPublicationComparison(): void {
-    this.pendingExplicitLink.set(null);
     this.publicationSectionOpen.set(false);
     this.deliberateActionCount.set(0);
     void this.router

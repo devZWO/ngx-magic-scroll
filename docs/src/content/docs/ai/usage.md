@@ -96,7 +96,7 @@ import { isMagicScrollPublication } from '@devzwo/ngx-magic-scroll';
       } @else if (isPublication()) {
         Magic Scroll started a fragment publication.
       } @else {
-        This navigation has another origin.
+        Another navigation started.
       }
     </p>
   `,
@@ -117,7 +117,8 @@ export class PublicationOriginComponent {
 ```
 
 - `true` identifies an attempt at start, including one later rejected by a guard; it does not identify scroll-spy versus `scrollTo()` or guarantee success.
-- `false` is not an instruction to open, scroll, focus, or start another navigation. Count a deliberate action separately, by its navigation ID, and only after its matching successful `NavigationEnd`.
+- `false` is not an instruction to open, scroll, focus, or start another navigation. For an app link, bind a stable link-specific object to `RouterLink`’s `[info]` input. At `NavigationEnd`, match `router.lastSuccessfulNavigation()` by ID, object identity and final destination. A redirect can inherit `info`.
+- A repeated link can emit `NavigationSkipped` without a start. Avoid keeping a click flag that a later query change with the same fragment could consume. See the [checked app-link example](../../recipes/scroll-to-anchor/#classify-fragment-publication).
 - The predicate requires an imperative replacement and matching internal markers in both `extras.info` and `extras.state`. State is copyable and redirects can forward transient info. Never copy or imitate those private fields.
 - Older installations without the declaration can safely handle only explicit application actions; do not use URL equality as a substitute.
 
