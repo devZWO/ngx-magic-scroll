@@ -10,6 +10,7 @@ This guide provides compact, high-density reference instructions for AI agents a
 - **Package**: `@devzwo/ngx-magic-scroll`
 - **Framework Support**: Angular `^22.2.0`, RxJS `^7.8.0`
 - **Versioned APIs**: `MagicScrollDirective.reveal()` is available from `1.5.0`; local anchors, `ScrollAnchorVisibility`, and `MagicScrollDirective.liveAnchor()` are available from `1.6.0`. Verify the installed package version before using them.
+- **Unreleased API**: `isMagicScrollPublication()` is unreleased in this change. Use it only when the installed package declarations export it; older versions should handle explicit application actions only, never infer origin from a URL or reproduce private markers.
 - **Release mapping pending**: `MagicScrollDirective.resolvePublicAnchor(id)` has no minimum version assigned until its release is published. Check the installed declarations; if the method is absent, use an application-known public destination or omit the share link.
 - **Prerequisites**: Angular Router enabled (`provideRouter(...)` in `app.config.ts`) for fragment synchronization and history restoration.
 - **Conventions**: Angular standalone components (do not set `standalone: true` in `@Component`), signal inputs/outputs, and native control flow (`@if`, `@for`).
@@ -68,10 +69,58 @@ Select the appropriate recipe and configuration based on application requirement
 | **Independent List / Sort Reset**        | [Responsive Grid](../../recipes/responsive-grid/)                                                                  | Since `1.3.0`: `scroll.resetToStartAfter(update)` only from the user action that requests the reset        |
 | **Fallback / Return without Navigation** | [Reveal an application-selected fallback](../../recipes/scroll-to-anchor/#reveal-an-application-selected-fallback) | Since `1.5.0`: `scroll.reveal(target)` for rendered content; preserves URL, focus, and restoration         |
 | **Local Reading Targets**                | [Local Anchors](../../recipes/local-anchors/)                                                                      | Since `1.6.0`: `scrollAnchorVisibility="local"`; use `liveAnchor()` for the measured target                |
+| **Fragment Publication Origin**          | [Classify fragment publication](../../recipes/scroll-to-anchor/#classify-fragment-publication)                     | Unreleased: observe `NavigationStart` with `isMagicScrollPublication()`                                    |
 | **Data-Ready, Unrendered Target**        | [Wait for a rendered anchor](../../recipes/wait-for-anchor/)                                                       | `scroll.waitForAnchor(id, { signal })` reports readiness without navigating or scrolling                   |
 | **Explicit Layout Switch**               | [Restore Reading Position](../../recipes/reading-position/)                                                        | `scroll.capturePosition()` before changing layout, then `scroll.restorePosition(snapshot, { signal })`     |
 
 ## Core Integration Rules & Common Pitfalls
+
+### Classify Router publication origin
+
+Use the public predicate only when the installed package declarations expose it. Sample it at `NavigationStart` using the current navigation; do not infer origin from the URL or read private extras. This complete, checked observer has no application behavior for `false`:
+
+<!-- recipe-check: magic-scroll-publication-ai.ts -->
+
+```ts
+import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NavigationStart, Router } from '@angular/router';
+import { isMagicScrollPublication } from '@devzwo/ngx-magic-scroll';
+
+@Component({
+  selector: 'app-publication-origin',
+  template: `
+    <p role="status" aria-live="polite" aria-atomic="true">
+      @if (isPublication() === null) {
+        No navigation has started in this view.
+      } @else if (isPublication()) {
+        Magic Scroll started a fragment publication.
+      } @else {
+        Another navigation started.
+      }
+    </p>
+  `,
+})
+export class PublicationOriginComponent {
+  private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
+  readonly isPublication = signal<boolean | null>(null);
+
+  constructor() {
+    this.router.events.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((event) => {
+      if (event instanceof NavigationStart) {
+        this.isPublication.set(isMagicScrollPublication(this.router.currentNavigation()));
+      }
+    });
+  }
+}
+```
+
+- `true` identifies an attempt at start, including one later rejected by a guard; it does not identify scroll-spy versus `scrollTo()` or guarantee success.
+- `false` is not an instruction to open, scroll, focus, or start another navigation. For an app link, bind a stable link-specific object to `RouterLink`’s `[info]` input. At `NavigationEnd`, match `router.lastSuccessfulNavigation()` by ID, object identity and final destination. A redirect can inherit `info`.
+- A repeated link can emit `NavigationSkipped` without a start. Avoid keeping a click flag that a later query change with the same fragment could consume. See the [checked app-link example](../../recipes/scroll-to-anchor/#classify-fragment-publication).
+- The predicate requires an imperative replacement and matching internal markers in both `extras.info` and `extras.state`. State is copyable and redirects can forward transient info. Never copy or imitate those private fields.
+- Older installations without the declaration can safely handle only explicit application actions; do not use URL equality as a substitute.
 
 ### 1. `scrollSource` Reactivity
 

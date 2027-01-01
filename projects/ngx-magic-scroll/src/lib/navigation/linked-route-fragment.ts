@@ -46,16 +46,20 @@ function hasOrigin(value: unknown): boolean {
 }
 
 /**
- * Match the writer's current replacement. An application can copy persisted state,
- * and Angular forwards info and replaceUrl to a guard redirect without the original state.
+ * Classifies whether the supplied current Router navigation is a Magic Scroll fragment publication.
+ * The imperative replacement trigger is checked before matching internal markers in both `info`
+ * and `state`: state can be copied by an application, and Angular can forward `info` and
+ * `replaceUrl` to a guard redirect without the original state. This is not a security check.
+ *
+ * @category Navigation
  */
-export function isLibraryNavigation(nav: Navigation | null | undefined): boolean {
+export function isMagicScrollPublication(navigation: Navigation | null | undefined): boolean {
   return (
-    nav?.trigger === 'imperative' &&
-    nav.extras?.replaceUrl === true &&
-    !nav.extras.skipLocationChange &&
-    hasOrigin(nav.extras.info) &&
-    hasOrigin(nav.extras.state)
+    navigation?.trigger === 'imperative' &&
+    navigation.extras?.replaceUrl === true &&
+    !navigation.extras.skipLocationChange &&
+    hasOrigin(navigation.extras.info) &&
+    hasOrigin(navigation.extras.state)
   );
 }
 
@@ -227,7 +231,7 @@ export function linkedRouteFragment(canPublish?: FragmentPublicationGuard): Link
   function deferWhileForeignNavigation(): boolean {
     const navigation =
       typeof currentNavigation === 'function' ? untracked(() => currentNavigation()) : null;
-    if (!canProtectNavigation || !navigation || isLibraryNavigation(navigation)) return false;
+    if (!canProtectNavigation || !navigation || isMagicScrollPublication(navigation)) return false;
 
     deferredPath = pathKey(router, router.url);
     const value = untracked(actualFragment);

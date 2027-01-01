@@ -26,7 +26,7 @@ The writer must track obsolete work through Router settlement and teardown. A ca
 
 ## Scope and non-decisions
 
-This covers replacement of the current entry. The public classifier in [#45](https://github.com/devZWO/ngx-magic-scroll/issues/45), the policy for new entries and return selection remain separate work.
+This covers replacement of the current entry. The public classifier in [#45](https://github.com/devZWO/ngx-magic-scroll/issues/45) remains a separate, proposed contract in the [OpenSpec change](../../../openspec/changes/identify-magic-scroll-publications/proposal.md). The policy for new entries and return selection also remain separate work.
 
 ## Related material
 

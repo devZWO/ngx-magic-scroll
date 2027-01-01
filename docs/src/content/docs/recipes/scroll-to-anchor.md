@@ -68,6 +68,74 @@ export class ProjectSectionsComponent {
 
 `scrollTo()` scrolls smoothly by default and synchronizes the fragment. `activeAnchor()` exposes that fragment; scroll-spy updates use a 500 ms debounce by default. IDs must be unique in the document and remain stable across renders.
 
+### Classify fragment publication
+
+A closed section can have the same public fragment whether the user scrolls past it or follows a link. In the [Navigation demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/navigation), the status describes the most recent navigation start. The counter tracks only completed visits through the example link.
+
+Use `isMagicScrollPublication` at `NavigationStart` to identify a library publication attempt. Give the app link its own object through Angular’s [RouterLink info input](https://angular.dev/api/router/RouterLink#info). At `NavigationEnd`, match the successful navigation ID, the object identity and the final fragment. This example assumes the component stays mounted on the same route with a public `chapter` anchor.
+
+<!-- recipe-check: magic-scroll-publication.ts -->
+
+```ts
+import { Component, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NavigationEnd, NavigationStart, Router, RouterLink } from '@angular/router';
+import { isMagicScrollPublication } from '@devzwo/ngx-magic-scroll';
+
+@Component({
+  selector: 'app-fragment-publication-status',
+  imports: [RouterLink],
+  template: `
+    <a
+      [routerLink]="[]"
+      [fragment]="chapterLink.fragment"
+      [info]="chapterLink"
+      queryParamsHandling="preserve"
+      >Visit the chapter</a
+    >
+    <p role="status">
+      @if (classification() === null) {
+        No navigation observed yet.
+      } @else if (classification()) {
+        Magic Scroll started a publication.
+      } @else {
+        Another navigation started.
+      }
+    </p>
+    <p>Completed chapter visits through this link: {{ visits() }}</p>
+  `,
+})
+export class FragmentPublicationStatusComponent {
+  private readonly router = inject(Router);
+  readonly chapterLink = { fragment: 'chapter' } as const;
+  readonly classification = signal<boolean | null>(null);
+  readonly visits = signal(0);
+
+  constructor() {
+    this.router.events.pipe(takeUntilDestroyed()).subscribe((event) => {
+      if (event instanceof NavigationStart) {
+        this.classification.set(isMagicScrollPublication(this.router.currentNavigation()));
+      } else if (event instanceof NavigationEnd) {
+        const completed = this.router.lastSuccessfulNavigation();
+        if (
+          completed?.id === event.id &&
+          completed.extras.info === this.chapterLink &&
+          completed.finalUrl?.fragment === this.chapterLink.fragment
+        ) {
+          this.visits.update((count) => count + 1);
+        }
+      }
+    });
+  }
+}
+```
+
+Try the link twice, then change a query parameter while preserving the fragment. With Angular’s default same-URL handling, the second click can emit `NavigationSkipped` without `NavigationStart`. The query change has no link object, so the count stays at one. A separate click flag could accidentally attribute that later navigation to the skipped click.
+
+Keep the object local to this link. A redirect can inherit transient `info`, so check the final destination. If several routes share a fragment, also verify the route and any application context that identifies the destination. A cancelled or failed attempt cannot increment the counter on its own.
+
+The API is unreleased in this change. Check that the installed package declarations export `isMagicScrollPublication` before using it. Older installations should react only to explicit application actions; do not infer publication origin from the URL or reproduce private marker fields.
+
 ### Reveal an application-selected fallback
 
 Available since `1.5.0`.

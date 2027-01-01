@@ -65,7 +65,11 @@ test('Back restores the passage relative to the current reading header', async (
   expect((await state(page)).top).toBe(312);
 });
 
-async function reject(page: Page, expected: string, nativeBlur = false) {
+async function reject(
+  page: Page,
+  expected: 'other cancel' | 'publication cancel',
+  { compensation = false, nativeBlur = false } = {},
+) {
   const button = page.getByRole('button', { name: 'Reject' });
   await expect(button).toBeEnabled();
   const focus = page.getByRole('textbox');
@@ -96,7 +100,13 @@ async function reject(page: Page, expected: string, nativeBlur = false) {
     };
   });
   await button.evaluate((button) => (button as HTMLButtonElement).click());
-  await expect(page.locator('#events')).toContainText(expected);
+  const results = page.locator('#events li');
+  await expect(results.filter({ hasText: expected })).toHaveCount(1);
+  if (compensation) {
+    // Computed rollback finishes asynchronously. Keep both probes active until the return settles.
+    await expect(results.filter({ hasText: 'not classified at start skip' })).toHaveCount(1);
+    await expect(results.last()).toContainText('not classified at start skip');
+  }
   const result = await trace.evaluate(async (finish) => {
     await new Promise(requestAnimationFrame);
     await new Promise(requestAnimationFrame);
@@ -123,14 +133,17 @@ test('a push with copied state after publication keeps Back and Forward independ
   const destination = await state(page);
   expect(destination.entry).not.toBe(source.entry);
   expect(destination.length).toBe(source.length + 1);
+  await expect(page.locator('#events li').last()).toContainText('other end');
   await page.goBack();
   await expect
     .poll(() => state(page))
     .toMatchObject({ entry: source.entry, top: 655, marker: 'one' });
+  await expect(page.locator('#events li').last()).toContainText('other end');
   await page.goForward();
   await expect
     .poll(() => state(page))
     .toMatchObject({ entry: destination.entry, top: 420, marker: 'two' });
+  await expect(page.locator('#events li').last()).toContainText('other end');
 });
 
 test('rejecting a publication preserves the visit and later reading progress', async ({ page }) => {
@@ -191,11 +204,10 @@ for (const policy of ['replace', 'computed']) {
           top: source.top,
         });
         const computed = policy === 'computed';
-        await reject(
-          page,
-          computed ? 'cancel skip' : 'cancel',
-          computed && browserName === 'firefox',
-        );
+        await reject(page, 'other cancel', {
+          compensation: computed,
+          nativeBlur: computed && browserName === 'firefox',
+        });
         await expect(page.locator('#visit')).toHaveText(source.marker);
         await expect(page.locator('#events')).not.toContainText('publication');
         expect((await state(page)).top).toBe(source.top);
@@ -240,7 +252,7 @@ for (const policy of ['replace', 'computed']) {
         );
         port.scrollTop = 370;
       });
-      await reject(page, 'cancel');
+      await reject(page, 'other cancel');
       expect(await state(page)).toMatchObject({
         entry: before.entry,
         top: 370,
@@ -270,7 +282,7 @@ test('opting out in place prevents progress repair after a rejected departure', 
   expect(await state(page)).toEqual(before);
   await block(page);
   await second(page).click();
-  await reject(page, 'cancel');
+  await reject(page, 'other cancel');
   const after = await state(page);
   expect(after.entry).toBeUndefined();
   expect(after).toMatchObject({ top: before.top, length: before.length, concurrent: 'kept' });

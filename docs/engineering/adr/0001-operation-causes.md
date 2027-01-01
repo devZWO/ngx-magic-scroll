@@ -39,7 +39,7 @@ Date clarifications in place. If a proposal changes the decision itself, follow 
 
 ## Scope and non-decisions
 
-Router scheduling belongs to [ADR-0007](0007-router-coordination.md). This decision leaves both the internal representation and any public classification API open.
+Router scheduling belongs to [ADR-0007](0007-router-coordination.md). This decision leaves both the internal representation and any public classification API open. The proposed public contract is tracked separately in the [#45 OpenSpec change](../../../openspec/changes/identify-magic-scroll-publications/proposal.md); it does not revise this accepted decision.
 
 ## Related material
 

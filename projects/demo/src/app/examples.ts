@@ -8,8 +8,14 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import { rxResource, toSignal } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { rxResource, takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import {
+  ActivatedRoute,
+  NavigationEnd,
+  NavigationStart,
+  Router,
+  RouterLink,
+} from '@angular/router';
 import { MatDrawerContent, MatSidenavModule } from '@angular/material/sidenav';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
@@ -20,6 +26,7 @@ import { ParamHelpButton } from './param-help';
 import {
   MagicScrollDirective,
   MagicScrollOptions,
+  isMagicScrollPublication,
   provideMagicScroll,
   ScrollAnchorDirective,
   type ScrollDataSource,
@@ -386,6 +393,12 @@ export class DocumentExample {
   }
 }
 
+interface PublicationNavigationEvent {
+  readonly id: number;
+  readonly url: string;
+  readonly isPublication: boolean;
+}
+
 @Component({
   imports: [
     RouterLink,
@@ -393,13 +406,90 @@ export class DocumentExample {
     ActiveZoneOverlay,
     MagicScrollDirective,
     ParamHelpButton,
+    ScrollAnchorDirective,
   ],
   providers: [provideMagicScroll({ anchorPrefixes: ['eintrag-'] })],
+  styles: [
+    '.publication-demo { margin-block: 1rem; padding: 1rem; border: 1px solid #ccd5df; background: white; }',
+    '.publication-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }',
+    '.publication-actions button:focus-visible, .publication-actions a:focus-visible { outline: 3px solid #005fb8; outline-offset: 3px; }',
+    '.publication-result { margin-block: 1em; }',
+    '.publication-closed-section { min-block-size: 18rem; padding: 1rem; border-block-start: 1px solid #ccd5df; }',
+    '.publication-closed-section summary { cursor: pointer; padding: 0.75rem; background: #f0f7ff; }',
+    '.publication-local-target { display: inline-block; margin-inline-start: 0.5rem; padding: 0.2rem 0.4rem; border: 1px solid #607d8b; border-radius: 0.25rem; }',
+  ],
   template: `<h1>Navigation · Restore position</h1>
     <p>
       Open a detail page and use the browser to go back. The list loads asynchronously again and
       restores the anchor.
     </p>
+    <section class="publication-demo" aria-labelledby="publication-demo-title">
+      <h2 id="publication-demo-title">Classify fragment navigation</h2>
+      <p>
+        This example observes navigation starts while it is open. Only a successful visit through
+        the app link increments the counter. Reset before comparing different actions.
+      </p>
+      <ol>
+        <li>Scroll past the closed section to observe a passive publication.</li>
+        <li>Reset, then choose either scroll action to publish the closed section's public ID.</li>
+        <li>Reset, then use the app link to visit that same public fragment deliberately.</li>
+        <li>
+          Follow the link again, then change Leave delay under Navigation behavior. The counter
+          stays at one.
+        </li>
+      </ol>
+      <div class="publication-actions" aria-label="Publication comparison actions">
+        <button type="button" (click)="resetPublicationComparison()">Reset comparison</button>
+        <button type="button" (click)="scrollToPublicationTarget('eintrag-closed')">
+          Scroll to closed public section
+        </button>
+        <button type="button" (click)="scrollToPublicationTarget('eintrag-closed-local')">
+          Scroll to local target's public section
+        </button>
+        <a
+          [routerLink]="['/navigation']"
+          [fragment]="closedLink.fragment"
+          [info]="closedLink"
+          queryParamsHandling="preserve"
+          >Visit the closed section through an app link</a
+        >
+      </div>
+      <div
+        class="publication-result"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        aria-label="Publication classification"
+      >
+        @if (lastPublication(); as event) {
+          Navigation {{ event.id }} to {{ event.url }} was
+          {{
+            event.isPublication
+              ? 'classified as a Magic Scroll publication'
+              : 'not classified as a Magic Scroll publication'
+          }}.
+        } @else {
+          No navigation start recorded since reset.
+        }
+      </div>
+      <p>
+        Successful deliberate app-link actions:
+        <output
+          aria-label="Completed deliberate app actions"
+          aria-live="polite"
+          aria-atomic="true"
+          >{{ deliberateActionCount() }}</output
+        >
+      </p>
+      <ol aria-label="Navigation start event history">
+        @for (event of publicationEvents(); track event.id) {
+          <li>
+            Navigation {{ event.id }} to {{ event.url }}:
+            {{ event.isPublication ? 'Magic Scroll publication' : 'other navigation' }}
+          </li>
+        }
+      </ol>
+    </section>
     <app-scroll-options
       [behavior]="behavior()"
       [offset]="offset()"
@@ -470,6 +560,26 @@ export class DocumentExample {
               >Details for {{ id }}</a
             >
           </section>
+          @if (id === 4) {
+            <details
+              id="eintrag-closed"
+              class="publication-closed-section"
+              [open]="publicationSectionOpen()"
+              (toggle)="syncPublicationSection($event)"
+            >
+              <summary>
+                Closed section remains a public, measurable destination
+                <span
+                  id="eintrag-closed-local"
+                  class="publication-local-target"
+                  scrollAnchor
+                  scrollAnchorVisibility="local"
+                  >Rendered local target</span
+                >
+              </summary>
+              <p>Opening this section is independent of fragment publication.</p>
+            </details>
+          }
         }
       </div>
     </div>`,
@@ -477,6 +587,64 @@ export class DocumentExample {
 export class NavigationExample {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
+  readonly closedLink = { fragment: 'eintrag-closed' } as const;
+  readonly scroll = viewChild.required(MagicScrollDirective);
+  readonly publicationEvents = signal<readonly PublicationNavigationEvent[]>([]);
+  readonly lastPublication = signal<PublicationNavigationEvent | null>(null);
+  readonly publicationSectionOpen = signal(false);
+  readonly deliberateActionCount = signal(0);
+
+  constructor() {
+    this.router.events.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((event) => {
+      if (event instanceof NavigationStart) {
+        const observation = {
+          id: event.id,
+          url: event.url,
+          isPublication: isMagicScrollPublication(this.router.currentNavigation()),
+        } satisfies PublicationNavigationEvent;
+        this.lastPublication.set(observation);
+        this.publicationEvents.update((events) => [...events, observation].slice(-8));
+      } else if (event instanceof NavigationEnd) {
+        // RouterLink supplies the action with the navigation. A skipped click leaves nothing pending.
+        const completed = this.router.lastSuccessfulNavigation();
+        if (
+          completed?.id === event.id &&
+          completed.extras.info === this.closedLink &&
+          completed.finalUrl?.fragment === this.closedLink.fragment
+        ) {
+          this.deliberateActionCount.update((count) => count + 1);
+        }
+      }
+    });
+  }
+
+  scrollToPublicationTarget(target: string): void {
+    this.scroll().scrollTo(target, { behavior: this.behavior() });
+  }
+
+  syncPublicationSection(event: Event): void {
+    if (event.target instanceof HTMLDetailsElement) {
+      this.publicationSectionOpen.set(event.target.open);
+    }
+  }
+
+  resetPublicationComparison(): void {
+    this.publicationSectionOpen.set(false);
+    this.deliberateActionCount.set(0);
+    void this.router
+      .navigate([], {
+        relativeTo: this.route,
+        fragment: 'eintrag-1',
+        queryParamsHandling: 'preserve',
+        replaceUrl: true,
+      })
+      .then(() => {
+        this.publicationEvents.set([]);
+        this.lastPublication.set(null);
+      });
+  }
+
   readonly behavior = signal<ScrollBehavior>(
     this.route.snapshot.queryParamMap.get('scroll') === 'smooth'
       ? 'smooth'

@@ -76,6 +76,22 @@ Scroll-spy updates are debounced by 500 ms by default (`debounceTime`). During c
 
 `liveAnchor()` is the read-only, real-time position target used for measurement and layout preservation. `activeAnchor()` exposes fragment state for navigation UI. They normally identify the same public section, but differ when the live target is local: `liveAnchor()` can be `note` while `activeAnchor()` and the URL remain `article`.
 
+## Classify a fragment publication
+
+When a consumer must distinguish a library fragment write from a visit to the same fragment, call the public `isMagicScrollPublication(router.currentNavigation())` predicate synchronously from `NavigationStart`. It classifies the navigation being started; it does not identify which library action caused the write or predict whether a guard will accept it.
+
+| Navigation observed at `NavigationStart`                                                         | Classification  | Meaning                                                             |
+| ------------------------------------------------------------------------------------------------ | --------------- | ------------------------------------------------------------------- |
+| Scroll-spy write, `scrollTo()`, or a local target resolving to its public ancestor               | `true`          | A qualifying Magic Scroll fragment-publication attempt is starting. |
+| The same publication attempt is later rejected by a guard                                        | `true` at start | Classification does not report success.                             |
+| External Router link to that fragment; app push or replacement with copied state; guard redirect | `false`         | The current navigation is not classified as a library publication.  |
+| `popstate`, native `hashchange`, missing navigation, other trigger or incomplete markers         | `false`         | Old or unrelated marker values do not override the trigger.         |
+| Measurement, a scroll request, or a queued write before Router start                             | No event        | There is no navigation to classify yet.                             |
+
+The predicate is side-effect-free and checks an imperative navigation with `replaceUrl === true`, `skipLocationChange` disabled and matching internal markers in both `extras.info` and `extras.state`. State can be copied and a redirect can inherit transient information, so neither field alone is enough. A positive result does not promise navigation success; a negative result is not an instruction to open a section, scroll, transfer focus or start another navigation. It is not a security check.
+
+For a deliberate app link, supply a link-specific object through `RouterLink`’s `[info]` input. Match that object, the navigation ID and the final destination at `NavigationEnd`. A skipped repeat click may have no start event. A later filter change can preserve the fragment without repeating the action. See the [complete observer recipe](../../recipes/scroll-to-anchor/#classify-fragment-publication) and compare the four flows in the [Navigation demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/navigation).
+
 ## Explicit navigation requests movement
 
 For a user action within an existing region, call `scrollTo()` on that region:

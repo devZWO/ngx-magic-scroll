@@ -13,7 +13,7 @@ import {
 } from '@angular/router';
 import type { MagicScrollPosition } from '../facade/magic-scroll.directive';
 import { isPositionSnapshot } from '../facade/restore-position';
-import { isLibraryNavigation } from './linked-route-fragment';
+import { isMagicScrollPublication } from './linked-route-fragment';
 
 const STATE_KEY = '__ngx_magic_scroll_position';
 const WRITE_INTERVAL = 400;
@@ -229,7 +229,7 @@ function createCoordinator(view: Window, router: Router, location: Location, des
   });
   const routerEvents = router.events.subscribe((event) => {
     const current = untracked(router.currentNavigation);
-    const library = isLibraryNavigation(current);
+    const library = isMagicScrollPublication(current);
     if (event instanceof NavigationStart) {
       if (library) {
         // The Router's replacement already has the entry state. Keep the visit/restore alive, but

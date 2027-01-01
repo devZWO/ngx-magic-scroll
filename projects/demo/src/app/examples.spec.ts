@@ -1,8 +1,14 @@
 import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
+import {
+  ActivatedRoute,
+  convertToParamMap,
+  NavigationSkipped,
+  provideRouter,
+  Router,
+} from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { of } from 'rxjs';
+import { filter, firstValueFrom, of } from 'rxjs';
 import { DetailExample, DocumentExample, DrawerExample, NavigationExample } from './examples';
 import { leaveDelayGuard } from './leave-delay.guard';
 import { SlowLazyExample } from './slow-lazy-example';
@@ -165,6 +171,97 @@ describe('Demo Examples', () => {
     expect(fixture.nativeElement.querySelector('h1')?.textContent).toContain(
       'Slow lazy page loaded',
     );
+  });
+
+  it.each([
+    { failure: 'guard', name: 'guard-rejected' },
+    { failure: 'resolver', name: 'resolver-error' },
+  ] as const)(
+    'does not retain an explicit link action after a $name navigation',
+    async ({ failure }) => {
+      let guardAllowsNavigation = true;
+      let resolverFails = false;
+      const resolveData = () => {
+        if (resolverFails) throw new Error('Demo resolver failed');
+        return true;
+      };
+      TestBed.configureTestingModule({
+        providers: [
+          provideRouter([
+            {
+              path: 'navigation',
+              component: NavigationExample,
+              canActivate: [() => guardAllowsNavigation],
+              resolve: { ready: resolveData },
+              runGuardsAndResolvers: 'always',
+            },
+          ]),
+        ],
+      });
+      const harness = await RouterTestingHarness.create();
+      const host = await harness.navigateByUrl('/navigation#eintrag-1', NavigationExample);
+      const router = TestBed.inject(Router);
+      if (failure === 'guard') guardAllowsNavigation = false;
+      else resolverFails = true;
+
+      const rejectedNavigation = router.navigateByUrl('/navigation#eintrag-closed', {
+        info: host.closedLink,
+      });
+      if (failure === 'guard') expect(await rejectedNavigation).toBe(false);
+      else await expect(rejectedNavigation).rejects.toThrow('Demo resolver failed');
+
+      expect(host.deliberateActionCount()).toBe(0);
+      guardAllowsNavigation = true;
+      resolverFails = false;
+      expect(await router.navigateByUrl('/navigation?leaveDelay=50#eintrag-closed')).toBe(true);
+      expect(host.deliberateActionCount()).toBe(0);
+    },
+  );
+
+  it('does not count a guard redirect to a different fragment even when it inherits link info', async () => {
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([
+          {
+            path: 'navigation',
+            component: NavigationExample,
+            runGuardsAndResolvers: 'always',
+            canActivate: [
+              (route) =>
+                route.fragment === 'eintrag-closed'
+                  ? TestBed.inject(Router).parseUrl('/navigation#eintrag-2')
+                  : true,
+            ],
+          },
+        ]),
+      ],
+    });
+    const harness = await RouterTestingHarness.create();
+    const host = await harness.navigateByUrl('/navigation#eintrag-1', NavigationExample);
+    const router = TestBed.inject(Router);
+    await router.navigateByUrl('/navigation#eintrag-closed', { info: host.closedLink });
+    expect(router.url).toBe('/navigation#eintrag-2');
+    expect(router.lastSuccessfulNavigation()?.extras.info).toBe(host.closedLink);
+    expect(host.deliberateActionCount()).toBe(0);
+  });
+
+  it('does not attribute a query change to a skipped same-URL link click', async () => {
+    TestBed.configureTestingModule({
+      providers: [provideRouter([{ path: 'navigation', component: NavigationExample }])],
+    });
+    const harness = await RouterTestingHarness.create();
+    const host = await harness.navigateByUrl('/navigation#eintrag-closed', NavigationExample);
+    const router = TestBed.inject(Router);
+
+    const skipped = firstValueFrom(
+      router.events.pipe(filter((event) => event instanceof NavigationSkipped)),
+    );
+    harness.routeNativeElement!.querySelector<HTMLAnchorElement>('.publication-actions a')!.click();
+    expect((await skipped).url).toBe('/navigation#eintrag-closed');
+    expect(host.deliberateActionCount()).toBe(0);
+    expect(await router.navigateByUrl('/navigation?leaveDelay=50#eintrag-closed')).toBe(true);
+
+    expect(host.deliberateActionCount()).toBe(0);
   });
 
   it('holds a route change until the configured leave delay expires', async () => {
