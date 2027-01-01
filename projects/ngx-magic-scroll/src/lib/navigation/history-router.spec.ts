@@ -4,6 +4,7 @@ import {
   NavigationCancel,
   NavigationSkipped,
   NavigationEnd,
+  NavigationStart,
   provideRouter,
   Router,
   withRouterConfig,
@@ -12,6 +13,7 @@ import {
 } from '@angular/router';
 import { filter, firstValueFrom, Subject } from 'rxjs';
 import { afterEach, expect, it, vi } from 'vitest';
+import { isMagicScrollPublication } from '../../public-api';
 import { HISTORY_POSITION_COORDINATOR } from './history-position-coordinator';
 import { linkedRouteFragment, MAGIC_SCROLL_ORIGIN_KEY } from './linked-route-fragment';
 
@@ -265,6 +267,29 @@ async function publicationFixture(config: RouterConfigOptions = {}) {
 
 const later = { anchor: 'later', displacement: -27 };
 
+it.each([
+  { rejected: false, outcome: 'accepted' },
+  { rejected: true, outcome: 'guard rejected' },
+] as const)(
+  'classifies the real scroll-spy write at NavigationStart when $outcome',
+  async ({ rejected }) => {
+    const { router, publish, sourceGuard } = await publicationFixture();
+    const starts: boolean[] = [];
+    const subscription = router.events.subscribe((event) => {
+      if (event instanceof NavigationStart) {
+        starts.push(isMagicScrollPublication(router.currentNavigation()));
+      }
+    });
+    if (rejected) sourceGuard.mockReturnValueOnce(false);
+
+    await publish(rejected);
+    subscription.unsubscribe();
+
+    expect(starts).toEqual([true]);
+    expect(router.url).toBe(rejected ? '/source#chapter' : '/source#published');
+  },
+);
+
 it.each(['departure', 'publication'])(
   'leaves a rejected %s to the Router after the last region opts out',
   async (kind) => {
@@ -320,7 +345,14 @@ it.each([false, true])(
     expect(history.state[MAGIC_SCROLL_ORIGIN_KEY]).toBeDefined();
     const state = { ...history.state };
     if (!copyMarker) delete state[MAGIC_SCROLL_ORIGIN_KEY];
+    const applicationStarts: boolean[] = [];
+    const subscription = router.events.subscribe((event) => {
+      if (event instanceof NavigationStart) {
+        applicationStarts.push(isMagicScrollPublication(router.currentNavigation()));
+      }
+    });
     await router.navigateByUrl('/winner', { state });
+    expect(applicationStarts).toEqual([false]);
     coordinator.ensureEntry();
     expect(history.state.old).toBe('application');
     expect(history.state[key].id).not.toBe(original.entry);
@@ -330,6 +362,8 @@ it.each([false, true])(
     record(later);
     expect(await traverse('back')).toEqual(reading);
     expect(await traverse('forward')).toEqual(later);
+    subscription.unsubscribe();
+    expect(applicationStarts).toEqual([false, false, false]);
   },
 );
 
@@ -366,7 +400,15 @@ it.each(['deferred', 'eager'] as const)(
 it('does not mistake an application replacement with copied state for a publication', async () => {
   const { router, coordinator, original, publish } = await publicationFixture();
   await publish();
+  const applicationStarts: boolean[] = [];
+  const subscription = router.events.subscribe((event) => {
+    if (event instanceof NavigationStart) {
+      applicationStarts.push(isMagicScrollPublication(router.currentNavigation()));
+    }
+  });
   await router.navigateByUrl('/winner', { replaceUrl: true, state: { ...history.state } });
+  subscription.unsubscribe();
+  expect(applicationStarts).toEqual([false]);
   coordinator.ensureEntry();
   expect(original.signal.aborted).toBe(true);
   expect(history.state[key].id).not.toBe(original.entry);
@@ -375,8 +417,22 @@ it('does not mistake an application replacement with copied state for a publicat
 
 it('treats a guard redirect from a publication as a new destination', async () => {
   const { router, coordinator, original, publish, sourceGuard } = await publicationFixture();
+  const starts: { url: string; isPublication: boolean }[] = [];
+  const subscription = router.events.subscribe((event) => {
+    if (event instanceof NavigationStart) {
+      starts.push({
+        url: event.url,
+        isPublication: isMagicScrollPublication(router.currentNavigation()),
+      });
+    }
+  });
   sourceGuard.mockReturnValueOnce(router.parseUrl('/winner'));
   await publish();
+  subscription.unsubscribe();
+  expect(starts).toEqual([
+    { url: '/source#published', isPublication: true },
+    { url: '/winner', isPublication: false },
+  ]);
   coordinator.ensureEntry();
   expect(router.url).toBe('/winner');
   expect(original.signal.aborted).toBe(true);

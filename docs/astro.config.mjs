@@ -84,8 +84,12 @@ export default defineConfig({
               items: [{ autogenerate: { directory: 'api/classes' } }],
             },
             {
+              label: 'Navigation',
+              items: [{ slug: 'api/functions/ismagicscrollpublication' }],
+            },
+            {
               label: 'Providers',
-              items: [{ autogenerate: { directory: 'api/functions' } }],
+              items: [{ slug: 'api/functions/providemagicscroll' }],
             },
             {
               label: 'Options',

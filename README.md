@@ -22,6 +22,16 @@ restoration in Chromium, Firefox and WebKit.
 
 Scroll-spy fragment writes yield to in-flight Router navigations, so scrolling cannot supersede a pending guard, resolver or lazy route load.
 
+## Classify fragment publications
+
+`isMagicScrollPublication(router.currentNavigation())` lets an application identify a Magic Scroll
+fragment-publication attempt synchronously at `NavigationStart`. It is unreleased in this change, so
+check the installed package declarations first. A `false` result is not an instruction to open,
+scroll or focus, and older installations should handle only explicit application actions. Compare
+the passive, explicit, local-target and app-link flows in the [Navigation demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/navigation); see the
+[event contract](docs/src/content/docs/concepts/url-state-and-navigation.md#classify-a-fragment-publication)
+and [complete recipe](docs/src/content/docs/recipes/scroll-to-anchor.md#classify-fragment-publication).
+
 ## Local reading targets
 
 Mark an editor field with `scrollAnchorVisibility="local"` to keep it eligible as the live reading

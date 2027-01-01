@@ -5,6 +5,7 @@ import {
   ActivatedRoute,
   NavigationCancel,
   NavigationEnd,
+  NavigationError,
   NavigationSkipped,
   NavigationStart,
   provideRouter,
@@ -13,7 +14,7 @@ import {
   RouterOutlet,
   withRouterConfig,
 } from '@angular/router';
-import { MagicScrollDirective } from '@devzwo/ngx-magic-scroll';
+import { isMagicScrollPublication, MagicScrollDirective } from '@devzwo/ngx-magic-scroll';
 
 // Separate bootstrap for native PathLocationStrategy without changing the shipped hash demo.
 const policy =
@@ -56,6 +57,13 @@ class Reader {
   readonly params = toSignal(inject(ActivatedRoute).params, { requireSync: true });
 }
 
+interface NavigationObservation {
+  readonly id: number;
+  readonly url: string;
+  readonly publication: boolean | null;
+  readonly outcome: 'started' | 'end' | 'cancel' | 'skip' | 'error';
+}
+
 @Component({
   selector: 'app-root',
   imports: [RouterOutlet, RouterLink],
@@ -65,27 +73,70 @@ class Reader {
     <button (click)="copyState()">Visit with copied state</button>
     <a routerLink="/reader/off" fragment="part-a">Opt out</a>
     <input aria-label="Focus witness" />
-    <output id="events">{{ events() }}</output>
+    <ol id="events" aria-label="Router navigation results" aria-live="polite">
+      @for (event of events(); track event.id) {
+        <li>
+          Navigation {{ event.id }}:
+          {{
+            event.publication === true
+              ? 'publication'
+              : event.publication === false
+                ? 'other'
+                : 'not classified at start'
+          }}
+          {{ event.outcome }} ({{ event.url }})
+        </li>
+      }
+    </ol>
     <router-outlet />`,
 })
 class App {
   readonly block = block;
   readonly reject = reject;
-  readonly events = signal('');
+  readonly events = signal<readonly NavigationObservation[]>([]);
   private readonly router = inject(Router);
+
   copyState(): void {
     void this.router.navigateByUrl('/reader/two#part-b', { state: { ...history.state } });
   }
+
+  private record(observation: NavigationObservation): void {
+    this.events.update((events) => {
+      const current = events.find((event) => event.id === observation.id);
+      if (!current) return [...events, observation].slice(-12);
+      return events.map((event) =>
+        event.id === observation.id
+          ? { ...event, ...observation, publication: observation.publication ?? event.publication }
+          : event,
+      );
+    });
+  }
+
   constructor() {
     this.router.events.subscribe((event) => {
-      if (event instanceof NavigationCancel) {
+      if (event instanceof NavigationStart) {
+        this.record({
+          id: event.id,
+          url: event.url,
+          publication: isMagicScrollPublication(this.router.currentNavigation()),
+          outcome: 'started',
+        });
+      } else if (event instanceof NavigationCancel) {
         // A separate state owner can edit this physical entry during rollback.
         history.replaceState({ ...history.state, concurrent: 'kept' }, '');
-        this.events.update((value) => value + ' cancel');
-      } else if (event instanceof NavigationSkipped) this.events.update((value) => value + ' skip');
-      else if (event instanceof NavigationEnd) this.events.update((value) => value + ' end');
-      else if (event instanceof NavigationStart && this.router.currentNavigation()?.extras.info)
-        this.events.update((value) => value + ' publication');
+        this.record({ id: event.id, url: event.url, publication: null, outcome: 'cancel' });
+      } else if (event instanceof NavigationSkipped) {
+        this.record({ id: event.id, url: event.url, publication: null, outcome: 'skip' });
+      } else if (event instanceof NavigationEnd) {
+        this.record({
+          id: event.id,
+          url: event.urlAfterRedirects,
+          publication: null,
+          outcome: 'end',
+        });
+      } else if (event instanceof NavigationError) {
+        this.record({ id: event.id, url: event.url, publication: null, outcome: 'error' });
+      }
     });
   }
 }

@@ -25,6 +25,15 @@ export const GET: APIRoute = () => {
 - \`resolvePublicAnchor(id)\` returns the current public ID or \`null\` without scrolling, focusing, writing URL/history, or waiting. Use it only when installed declarations expose the method; no minimum release is assigned before publication. If unavailable, choose an application-known public destination or omit the link.
 - [Local Anchors recipe](/ngx-magic-scroll/recipes/local-anchors.md): Complete typed example, routing behavior, and interactive demo.
 
+## Classify Fragment Publications (Unreleased)
+
+- Use \`isMagicScrollPublication(router.currentNavigation())\` only synchronously at \`NavigationStart\` and only when the installed package declarations export the function.
+- \`true\` identifies a qualifying Magic Scroll fragment-publication attempt, including one a guard later rejects; it does not identify the cause or success.
+- \`false\` is not an instruction to open, scroll, focus, or navigate. Do not infer publication origin from URL equality or reproduce private marker fields.
+- Older installations should handle only explicit application actions. Attribute a deliberate action to its navigation ID and count it only after the matching successful \`NavigationEnd\`.
+- [URL and navigation concept](/ngx-magic-scroll/concepts/url-state-and-navigation.md): Event matrix and limits.
+- [Fragment publication recipe](/ngx-magic-scroll/recipes/scroll-to-anchor.md#classify-fragment-publication): Complete typed Router observer.
+
 ## Reveal Rendered Content without Navigation (v1.5.0+)
 
 - Use \`scroll.reveal(target)\` for an application-selected, already rendered target that must not replace the current fragment or history entry. It scrolls instantly inside the owning region and does not wait for data, move focus, or change restoration status.
@@ -81,9 +90,11 @@ export const GET: APIRoute = () => {
 - [Material Drawer](/ngx-magic-scroll/recipes/material-drawer.md): Integration with Angular Material drawer containers.
 - [Paginated Lists](/ngx-magic-scroll/recipes/paginated-lists.md): Managing scroll restoration with appended pages.
 - [Wait for a rendered anchor](/ngx-magic-scroll/recipes/wait-for-anchor.md): Wait without navigation, then scroll only when the application chooses.
+- [Fragment publication classification](/ngx-magic-scroll/recipes/scroll-to-anchor.md#classify-fragment-publication): Observe a public publication attempt during \`NavigationStart\`.
 
 ## API Reference
 
+- [isMagicScrollPublication](/ngx-magic-scroll/api/functions/ismagicscrollpublication.md): Classifies a current Router navigation as a fragment-publication attempt.
 - [MagicScrollDirective](/ngx-magic-scroll/api/classes/magicscrolldirective.md): Main scroll directive facade, including \`scrollTo()\`, \`reveal()\`, \`liveAnchor()\`, and \`resolvePublicAnchor()\`.
 - [MagicScrollDirective resolvePublicAnchor](/ngx-magic-scroll/api/classes/magicscrolldirective.md#resolvepublicanchor): Read-only lookup for a current public anchor ID.
 - [MagicScrollDirective waitForAnchor](/ngx-magic-scroll/api/classes/magicscrolldirective.md#waitforanchor): Waits for an anchor without scrolling or navigating.

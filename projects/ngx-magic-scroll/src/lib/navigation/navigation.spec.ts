@@ -1,4 +1,4 @@
-import { Component, ElementRef, inject, signal } from '@angular/core';
+import { Component, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import {
   ActivatedRoute,
@@ -23,7 +23,12 @@ import { ScrollService } from './scroll-service';
 import { NearestAnchorProvider } from './nearest-anchor.provider';
 import { injectedHeaderHeight } from './inject-header-size';
 import { injectScrollableParentElement } from './inject-scrollable-parent';
-import { isLibraryNavigation, linkedRouteFragment } from './linked-route-fragment';
+import {
+  isMagicScrollPublication,
+  MagicScrollDirective,
+  ScrollAnchorDirective,
+} from '../../public-api';
+import { linkedRouteFragment } from './linked-route-fragment';
 import { NearestAnchorScrollHook } from './nearest-anchor-scroll-hook';
 import { PreserveVisibleAnchorOnResize } from './preserve-visible-anchor-on-resize.directive';
 import { ScrollToFragmentOnFirstDataDirective } from './scroll-to-fragment-on-first-data.directive';
@@ -101,6 +106,19 @@ function createNavigationGate() {
 @Component({ selector: 'fragment-navigation-host', template: '' })
 class FragmentNavigationHost {
   readonly fragment = linkedRouteFragment();
+}
+
+@Component({
+  imports: [MagicScrollDirective, ScrollAnchorDirective],
+  template: `<div magicScroll>
+    <section id="item-1">
+      <textarea id="note" scrollAnchor scrollAnchorVisibility="local"></textarea>
+    </section>
+    <section id="item-2"></section>
+  </div>`,
+})
+class PublicationDirectiveHost {
+  readonly scroll = viewChild.required(MagicScrollDirective);
 }
 
 @Component({ template: '<h1>Target</h1>' })
@@ -1255,25 +1273,156 @@ describe('route fragment', () => {
     expect(events.some((event) => event instanceof NavigationCancel)).toBe(false);
   });
 
-  it('requires a current fragment replacement even when an origin marker survives', () => {
-    const tag = { __ngx_magic_scroll_origin: 'scroll-spy' };
-    const replacement = { info: tag, state: tag, replaceUrl: true };
-    expect(isLibraryNavigation(undefined)).toBe(false);
-    expect(isLibraryNavigation(null)).toBe(false);
-    expect(isLibraryNavigation(createNavigation('/a', replacement))).toBe(true);
-    for (const extras of [
-      { info: tag },
-      { state: tag },
-      { info: 'external', state: tag, replaceUrl: true },
-      { ...replacement, info: { __ngx_magic_scroll_origin: 'external' } },
-      { ...replacement, state: undefined },
-      { ...replacement, replaceUrl: false },
-      { ...replacement, skipLocationChange: true },
-    ]) {
-      expect(isLibraryNavigation(createNavigation('/a', extras))).toBe(false);
-    }
-    expect(isLibraryNavigation(createNavigation('/a', replacement, 'popstate'))).toBe(false);
-    expect(isLibraryNavigation(createNavigation('/a', replacement, 'hashchange'))).toBe(false);
+  it.each([
+    { target: 'item-2', fragment: 'item-2' },
+    { target: 'note', fragment: 'item-1' },
+  ])('classifies scrollTo($target) at the real NavigationStart', async ({ target, fragment }) => {
+    TestBed.configureTestingModule({
+      providers: [provideRouter([{ path: 'a', component: PublicationDirectiveHost }])],
+    });
+    const harness = await RouterTestingHarness.create();
+    const host = await harness.navigateByUrl('/a#original', PublicationDirectiveHost);
+    const router = TestBed.inject(Router);
+    const starts: boolean[] = [];
+    const subscription = router.events.subscribe((event) => {
+      if (event instanceof NavigationStart) {
+        starts.push(isMagicScrollPublication(router.currentNavigation()));
+      }
+    });
+    const settled = firstValueFrom(
+      router.events.pipe(
+        filter(
+          (event): event is NavigationEnd =>
+            event instanceof NavigationEnd && event.urlAfterRedirects === `/a#${fragment}`,
+        ),
+      ),
+    );
+
+    expect(host.scroll().scrollTo(target, { behavior: 'instant' })).toBe(true);
+    TestBed.tick();
+    await settled;
+    await harness.fixture.whenStable();
+    subscription.unsubscribe();
+
+    expect(starts).toEqual([true]);
+    expect(router.url).toBe(`/a#${fragment}`);
+  });
+
+  it.each(
+    (() => {
+      const marker = Object.freeze({ __ngx_magic_scroll_origin: 'scroll-spy' });
+      const foreign = Object.freeze({ __ngx_magic_scroll_origin: 'application' });
+      const replacement = {
+        info: marker,
+        state: marker,
+        replaceUrl: true,
+      } satisfies Navigation['extras'];
+      return [
+        { name: 'missing navigation', navigation: undefined, expected: false },
+        { name: 'null navigation', navigation: null, expected: false },
+        {
+          name: 'matching imperative replacement',
+          navigation: createNavigation('/a#chapter', replacement),
+          expected: true,
+        },
+        {
+          name: 'explicitly disabled skip-location option',
+          navigation: createNavigation('/a#chapter', { ...replacement, skipLocationChange: false }),
+          expected: true,
+        },
+        {
+          name: 'missing extras markers',
+          navigation: createNavigation('/a#chapter'),
+          expected: false,
+        },
+        {
+          name: 'info marker only',
+          navigation: createNavigation('/a#chapter', { info: marker, replaceUrl: true }),
+          expected: false,
+        },
+        {
+          name: 'state marker only',
+          navigation: createNavigation('/a#chapter', { state: marker, replaceUrl: true }),
+          expected: false,
+        },
+        {
+          name: 'mismatched markers',
+          navigation: createNavigation('/a#chapter', { ...replacement, state: foreign }),
+          expected: false,
+        },
+        {
+          name: 'foreign markers',
+          navigation: createNavigation('/a#chapter', {
+            info: foreign,
+            state: foreign,
+            replaceUrl: true,
+          }),
+          expected: false,
+        },
+        {
+          name: 'copied state on an app replacement',
+          navigation: createNavigation('/a#chapter', { state: marker, replaceUrl: true }),
+          expected: false,
+        },
+        {
+          name: 'app push with both markers',
+          navigation: createNavigation('/a#chapter', { ...replacement, replaceUrl: false }),
+          expected: false,
+        },
+        {
+          name: 'skip-location replacement',
+          navigation: createNavigation('/a#chapter', { ...replacement, skipLocationChange: true }),
+          expected: false,
+        },
+        {
+          name: 'popstate with old markers',
+          navigation: createNavigation('/a#chapter', replacement, 'popstate'),
+          expected: false,
+        },
+        {
+          name: 'hashchange with old markers',
+          navigation: createNavigation('/a#chapter', replacement, 'hashchange'),
+          expected: false,
+        },
+        {
+          name: 'non-imperative trigger takes precedence over marker fields',
+          navigation: createNavigation(
+            '/a#chapter',
+            {
+              get replaceUrl(): boolean {
+                throw new Error('extras must not be inspected for a non-imperative trigger');
+              },
+            },
+            'popstate',
+          ),
+          expected: false,
+        },
+      ] satisfies readonly {
+        readonly name: string;
+        readonly navigation: Navigation | null | undefined;
+        readonly expected: boolean;
+      }[];
+    })(),
+  )('classifies $name', ({ navigation, expected }) => {
+    expect(isMagicScrollPublication(navigation)).toBe(expected);
+  });
+
+  it('is repeatable and leaves navigation and browser history unchanged', () => {
+    const marker = Object.freeze({ __ngx_magic_scroll_origin: 'scroll-spy' });
+    const extras = Object.freeze({ info: marker, state: marker, replaceUrl: true });
+    const navigation = Object.freeze(createNavigation('/a#chapter', extras));
+    const currentUrl = window.location.href;
+    const historyLength = window.history.length;
+    const pushState = vi.spyOn(window.history, 'pushState');
+    const replaceState = vi.spyOn(window.history, 'replaceState');
+
+    expect(isMagicScrollPublication(navigation)).toBe(true);
+    expect(isMagicScrollPublication(navigation)).toBe(true);
+    expect(navigation.extras).toEqual(extras);
+    expect(window.location.href).toBe(currentUrl);
+    expect(window.history.length).toBe(historyLength);
+    expect(pushState).not.toHaveBeenCalled();
+    expect(replaceState).not.toHaveBeenCalled();
   });
 
   it('publishes a fragment when its publication guard allows the target', () => {

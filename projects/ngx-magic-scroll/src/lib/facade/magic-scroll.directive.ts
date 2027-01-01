@@ -26,7 +26,7 @@ import {
   type HistoryPositionCoordinator,
   type HistoryPositionVisit,
 } from '../navigation/history-position-coordinator';
-import { isLibraryNavigation, linkedRouteFragment } from '../navigation/linked-route-fragment';
+import { isMagicScrollPublication, linkedRouteFragment } from '../navigation/linked-route-fragment';
 import { injectScrollableParentElement } from '../navigation/inject-scrollable-parent';
 import { NearestAnchorProvider } from '../navigation/nearest-anchor.provider';
 import { ScrollOptions, ScrollService } from '../navigation/scroll-service';
@@ -454,7 +454,7 @@ export class MagicScrollDirective {
     let previousUrl = router.url;
     router.events?.pipe(takeUntilDestroyed(destroyRef)).subscribe((event) => {
       if (event instanceof NavigationStart) {
-        if (isLibraryNavigation(this.currentNavigation())) return;
+        if (isMagicScrollPublication(this.currentNavigation())) return;
         this.deferredHistoryDestination = undefined;
         if (this.historyRegion && event.navigationTrigger === 'popstate')
           this.discardPendingPublication();
@@ -486,7 +486,7 @@ export class MagicScrollDirective {
       const target = after.fragment;
       const previous = this.lastProcessedFragment;
       this.lastProcessedFragment = target;
-      if (isLibraryNavigation(nav)) return;
+      if (isMagicScrollPublication(nav)) return;
 
       // A new region already captured this navigation's snapshot. For a reused region,
       // history still represents an explicit destination even when its fragment did not change.
@@ -738,7 +738,7 @@ export class MagicScrollDirective {
         this.liveAnchorState.set(frag);
 
         if (frag) {
-          if (!isLibraryNavigation(nav)) {
+          if (!isMagicScrollPublication(nav)) {
             this.pendingReset.set(null);
             this.prepareRouteDestination(frag);
             const source = this.scrollSource();

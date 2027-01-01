@@ -123,14 +123,17 @@ test('a push with copied state after publication keeps Back and Forward independ
   const destination = await state(page);
   expect(destination.entry).not.toBe(source.entry);
   expect(destination.length).toBe(source.length + 1);
+  await expect(page.locator('#events li').last()).toContainText('other end');
   await page.goBack();
   await expect
     .poll(() => state(page))
     .toMatchObject({ entry: source.entry, top: 655, marker: 'one' });
+  await expect(page.locator('#events li').last()).toContainText('other end');
   await page.goForward();
   await expect
     .poll(() => state(page))
     .toMatchObject({ entry: destination.entry, top: 420, marker: 'two' });
+  await expect(page.locator('#events li').last()).toContainText('other end');
 });
 
 test('rejecting a publication preserves the visit and later reading progress', async ({ page }) => {
@@ -191,11 +194,13 @@ for (const policy of ['replace', 'computed']) {
           top: source.top,
         });
         const computed = policy === 'computed';
-        await reject(
-          page,
-          computed ? 'cancel skip' : 'cancel',
-          computed && browserName === 'firefox',
-        );
+        await reject(page, 'cancel', computed && browserName === 'firefox');
+        await expect(page.locator('#events li').filter({ hasText: 'other cancel' })).toHaveCount(1);
+        if (computed) {
+          await expect(
+            page.locator('#events li').filter({ hasText: 'not classified at start skip' }),
+          ).toHaveCount(1);
+        }
         await expect(page.locator('#visit')).toHaveText(source.marker);
         await expect(page.locator('#events')).not.toContainText('publication');
         expect((await state(page)).top).toBe(source.top);

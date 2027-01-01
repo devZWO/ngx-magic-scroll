@@ -68,6 +68,49 @@ export class ProjectSectionsComponent {
 
 `scrollTo()` scrolls smoothly by default and synchronizes the fragment. `activeAnchor()` exposes that fragment; scroll-spy updates use a 500 ms debounce by default. IDs must be unique in the document and remain stable across renders.
 
+### Classify fragment publication
+
+This observer samples the current Router navigation synchronously at `NavigationStart`. It reports a qualifying Magic Scroll publication attempt, not the cause or the eventual outcome. It does not react to a `false` classification.
+
+<!-- recipe-check: magic-scroll-publication.ts -->
+
+```ts
+import { Component, DestroyRef, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NavigationStart, Router } from '@angular/router';
+import { isMagicScrollPublication } from '@devzwo/ngx-magic-scroll';
+
+@Component({
+  selector: 'app-fragment-publication-status',
+  template: `
+    <p role="status" aria-live="polite" aria-atomic="true">
+      @if (classification() === null) {
+        Waiting for a Router navigation.
+      } @else if (classification()) {
+        Magic Scroll is publishing a fragment.
+      } @else {
+        This navigation is not a Magic Scroll fragment publication.
+      }
+    </p>
+  `,
+})
+export class FragmentPublicationStatusComponent {
+  private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
+  readonly classification = signal<boolean | null>(null);
+
+  constructor() {
+    this.router.events.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((event) => {
+      if (event instanceof NavigationStart) {
+        this.classification.set(isMagicScrollPublication(this.router.currentNavigation()));
+      }
+    });
+  }
+}
+```
+
+The API is unreleased in this change. Check that the installed package declarations export `isMagicScrollPublication` before using it. Older installations should react only to explicit application actions; do not infer publication origin from the URL or reproduce private marker fields.
+
 ### Reveal an application-selected fallback
 
 Available since `1.5.0`.

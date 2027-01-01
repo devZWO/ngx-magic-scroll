@@ -208,9 +208,23 @@ the matching `restored` revision, then calls `button.focus({ preventScroll: true
 `reveal(button)`. Use `scrollTo()` instead when the user requested anchor navigation and the fragment
 should change.
 
+## Classify fragment publications
+
+When a consumer must distinguish a library fragment write from a visit to the same fragment, import
+`isMagicScrollPublication` from `@devzwo/ngx-magic-scroll` and call it with
+`router.currentNavigation()` at `NavigationStart`. It returns `true` for the library's qualifying
+imperative replacement, including an attempt later rejected by a guard; it does not report the
+original cause or navigation success. A `false` result is not an instruction to open, scroll, focus,
+or navigate. Do not copy private marker fields or infer origin from a matching URL. This API is
+unreleased in this change: check installed declarations first, and on older versions handle only
+explicit application actions. See the [event matrix](../../docs/src/content/docs/concepts/url-state-and-navigation.md#classify-a-fragment-publication),
+[observer recipe](../../docs/src/content/docs/recipes/scroll-to-anchor.md#classify-fragment-publication),
+and [Navigation demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/navigation).
+
 ## Public API and migration
 
-The package exports `MagicScrollDirective`, `ScrollAnchorDirective` and `provideMagicScroll`,
+The package exports `MagicScrollDirective`, `ScrollAnchorDirective`, `provideMagicScroll` and
+`isMagicScrollPublication`,
 plus the consumer-facing types `MagicScrollOptions`, `MagicScrollToOptions`,
 `MagicScrollRestorationStatus`, `MagicScrollWaitForAnchorOptions`,
 `MagicScrollWaitForAnchorResult`, `ScrollSource`, `ScrollResource` and `ScrollDataSource`. Low-level

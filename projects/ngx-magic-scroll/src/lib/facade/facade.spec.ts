@@ -10,6 +10,7 @@ import {
   NavigationSkippedCode,
   NavigationStart,
   Router,
+  type Navigation,
   type RouterEvent,
   type UrlTree,
 } from '@angular/router';
@@ -17,6 +18,7 @@ import { BehaviorSubject, Subject } from 'rxjs';
 import { onTestFinished } from 'vitest';
 import {
   MagicScrollDirective,
+  isMagicScrollPublication,
   ScrollAnchorDirective,
   type MagicScrollPosition,
   type ScrollAnchorVisibility,
@@ -362,7 +364,7 @@ function setup(fragment: string | null = 'item-1', initialId?: number, initialOv
     parseUrl: (url: string) => serializer.parse(url),
     serializeUrl: (tree: UrlTree) => serializer.serialize(tree),
     createUrlTree: vi.fn(),
-    navigateByUrl: vi.fn((_tree: unknown, extras?: { state?: unknown; info?: unknown }) => {
+    navigateByUrl: vi.fn((_tree: unknown, extras?: Navigation['extras']) => {
       currentNav = { extras, trigger: 'imperative' };
       return Promise.resolve(true);
     }),
@@ -370,11 +372,7 @@ function setup(fragment: string | null = 'item-1', initialId?: number, initialOv
     get lastSuccessfulNavigation() {
       return currentNav;
     },
-    setNavigation(
-      extras?: { state?: unknown; info?: unknown },
-      trigger = 'imperative',
-      id?: number,
-    ) {
+    setNavigation(extras?: Navigation['extras'], trigger = 'imperative', id?: number) {
       currentNav = { extras, trigger, id };
     },
     finishNavigation() {
@@ -412,6 +410,19 @@ function setup(fragment: string | null = 'item-1', initialId?: number, initialOv
     TestBed.tick();
   };
   return { fixture, host, container, region, render, scroll, routeFragment, router, browser };
+}
+
+function createNavigation(extras: Navigation['extras'] = {}): Navigation {
+  const tree = new DefaultUrlSerializer().parse('/test?query=1#item-1');
+  return {
+    id: 1,
+    initialUrl: tree,
+    extractedUrl: tree,
+    trigger: 'imperative',
+    extras,
+    previousNavigation: null,
+    abort: () => undefined,
+  };
 }
 
 describe('capturePosition', () => {
@@ -2407,6 +2418,10 @@ describe('resolvePublicAnchor', () => {
 
     expect(scroll.scrollTo('note', { behavior: 'instant' })).toBe(true);
     TestBed.tick();
+    expect(router.navigateByUrl).toHaveBeenCalledOnce();
+    expect(isMagicScrollPublication(createNavigation(router.navigateByUrl.mock.calls[0][1]))).toBe(
+      true,
+    );
 
     expect(router.createUrlTree).toHaveBeenCalledWith(
       [],
@@ -2416,6 +2431,20 @@ describe('resolvePublicAnchor', () => {
     expect(scroll.activeAnchor()).not.toBe(initialActive);
     expect(scroll.liveAnchor()).not.toBe(initialLive);
     expect(scroll.restorationStatus()).not.toEqual(initialRestoration);
+  });
+
+  it('classifies explicit scrollTo publication through the public predicate', () => {
+    const { host, render, router } = setup(null);
+    host.source.set([]);
+    render();
+
+    expect(host.scroll().scrollTo('item-2', { behavior: 'instant' })).toBe(true);
+    TestBed.tick();
+
+    expect(router.navigateByUrl).toHaveBeenCalledOnce();
+    expect(isMagicScrollPublication(createNavigation(router.navigateByUrl.mock.calls[0][1]))).toBe(
+      true,
+    );
   });
 
   it('leaves ongoing restoration untouched and lets it complete normally', () => {
