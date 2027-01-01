@@ -260,6 +260,25 @@ for (const policy of ['replace', 'computed']) {
   );
 }
 
+test('opting out in place prevents progress repair after a rejected departure', async ({
+  page,
+}) => {
+  await start(page, 'replace');
+  const before = await state(page);
+  await page.getByRole('button', { name: 'Disable history' }).click();
+  await expect(page.getByRole('button', { name: 'Enable history' })).toBeVisible();
+  expect(await state(page)).toEqual(before);
+  await block(page);
+  await second(page).click();
+  await reject(page, 'cancel');
+  const after = await state(page);
+  expect(after.entry).toBeUndefined();
+  expect(after).toMatchObject({ top: before.top, length: before.length, concurrent: 'kept' });
+  await expect(page).toHaveURL(/\/reader\/one\?policy=replace#part-b$/);
+  await page.getByRole('button', { name: 'Enable history' }).click();
+  await read(page, 385, 'resumed');
+});
+
 test('reused path destination falls back to the public fragment on opt-out', async ({ page }) => {
   await page.goto('/reader/off#part-a');
   await second(page).click();

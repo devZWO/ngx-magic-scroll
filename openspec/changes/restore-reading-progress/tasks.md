@@ -31,6 +31,7 @@
 - [x] 4.6 Distinguish transient target loss after movement from confirmed absence. Cover rejected and already-visible scroll targets and scrollbar input before both activation paths.
 - [x] 4.7 Publish a real fragment, then push an application entry with copied state. Check separate positions on Back and Forward. Cover a copied-state replacement, pending guard and redirect.
 - [x] 4.8 Reject a fragment publication under both URL update strategies. Check in-place repair, concurrent edits, the original abort signal, a newer measurement during failure and a later successful return. Withhold repair during traversal or when ownership is uncertain.
+- [x] 4.9 Opt out before a queued save, during a guard and before a rejected departure or fragment publication. Verify no progress writes without a registration, continued capture for a remaining peer and fresh capture after re-enabling on the same view.
 
 ## 5. Delivery
 

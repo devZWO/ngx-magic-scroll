@@ -30,6 +30,7 @@ const reject = signal<(() => void) | null>(null);
     'article { height: 300px; }',
   ],
   template: ` <output id="visit">{{ params()['visit'] }}</output>
+    <button (click)="paused.set(!paused())">{{ paused() ? 'Enable' : 'Disable' }} history</button>
     <div class="reader">
       <div class="reading-header"></div>
       <div class="port">
@@ -39,7 +40,8 @@ const reject = signal<(() => void) | null>(null);
             anchorPrefixes: ['part-'],
             debounceTime: 50,
             headerSelector: '.reading-header',
-            historyPosition: params()['visit'] === 'off' ? false : { regionKey: 'book' },
+            historyPosition:
+              paused() || params()['visit'] === 'off' ? false : { regionKey: 'book' },
           }"
         >
           @for (id of ['a', 'b', 'c', 'd']; track id) {
@@ -50,6 +52,7 @@ const reject = signal<(() => void) | null>(null);
     </div>`,
 })
 class Reader {
+  readonly paused = signal(false);
   readonly params = toSignal(inject(ActivatedRoute).params, { requireSync: true });
 }
 

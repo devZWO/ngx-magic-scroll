@@ -265,6 +265,51 @@ async function publicationFixture(config: RouterConfigOptions = {}) {
 
 const later = { anchor: 'later', displacement: -27 };
 
+it.each(['departure', 'publication'])(
+  'leaves a rejected %s to the Router after the last region opts out',
+  async (kind) => {
+    const { router, region, coordinator, capture, sourceGuard, publish } =
+      await publicationFixture();
+    expect(history.state[key].positions.reading).toEqual(reading);
+    const replace = vi.spyOn(history, 'replaceState');
+    region.unregister();
+    expect(replace).not.toHaveBeenCalled();
+    if (kind === 'departure') {
+      expect(await router.navigateByUrl('/reject')).toBe(false);
+    } else {
+      sourceGuard.mockReturnValueOnce(false);
+      await publish(true);
+    }
+
+    // The Router drops our namespace on rollback. Check every write, including transient repairs.
+    expect(router.url).toBe('/source#chapter');
+    expect(replace.mock.calls.some(([state]) => state.navigationId && !state[key])).toBe(true);
+    expect(replace.mock.calls.some(([state]) => Object.hasOwn(state, key))).toBe(false);
+    expect(history.state[key]).toBeUndefined();
+    expect(capture).not.toHaveBeenCalled();
+
+    // Re-enabling on the same view must be able to save a fresh measurement.
+    const enabled = coordinator.register('reading', () => later);
+    expect(enabled.snapshot(coordinator.visit()!)).toBeUndefined();
+    expect(history.state[key].positions).toEqual({});
+    expect(await router.navigateByUrl('/reject')).toBe(false);
+    expect(history.state[key].positions.reading).toEqual(later);
+  },
+);
+
+it('rechecks registration when an outstanding guard rejects the departure', async () => {
+  const { router, region, started, guard } = await publicationFixture();
+  const waiting = firstValueFrom(started);
+  const departure = router.navigateByUrl('/wait');
+  await waiting;
+  region.unregister();
+  const replace = vi.spyOn(history, 'replaceState');
+  guard.next(false);
+  expect(await departure).toBe(false);
+  expect(replace.mock.calls.some(([state]) => Object.hasOwn(state, key))).toBe(false);
+  expect(history.state[key]).toBeUndefined();
+});
+
 it.each([false, true])(
   'isolates an application push after publication (copy marker: %s)',
   async (copyMarker) => {

@@ -18,7 +18,9 @@ The directive owns its current region, target and outstanding movement. Correlat
 
 A fragment publication replaces the current entry. The writer tags both the transient navigation information and the state it writes. Check both on an imperative replacement. A subsequent application push can carry copied state, and a guard redirect can inherit the transient information and replacement flag. Neither alone proves that the writer owns a navigation.
 
-If a guard rejects the publication in place, the original visit remains active. When the current Router ID confirms the source and its namespace is missing, merge the owned progress into the latest state and flush pending measurements. Preserve the visit and its abort signal. A paused traversal or a redirect has its own settlement path.
+Keep observing navigation between registrations so a recreated region can identify a traversal. On opt-out discard only that region's queued measurement for the current visit. Leave stored positions and measurements for other visits intact. Without a registered region, neither delayed capture nor rollback can write progress. If the Router drops the association during that interval, allow fresh storage on the next opt-in.
+
+If a guard rejects the publication in place while tracking is enabled, the original visit remains active. When the current Router ID confirms the source and its namespace is missing, merge the owned progress into the latest state and flush pending measurements. Preserve the visit and its abort signal. A paused traversal or a redirect has its own settlement path.
 
 ### Gate only automatic progress on declared readiness
 

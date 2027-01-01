@@ -109,6 +109,8 @@ function createCoordinator(view: Window, router: Router, location: Location, des
   }
 
   function write(state: Record<string, unknown>, entry: Entry): boolean {
+    // Router settlement and queued captures can outlive the last opted-in region.
+    if (!registrations.size) return false;
     try {
       // Omitting the URL preserves the actual browser URL, including Router browserUrl and query.
       view.history.replaceState({ ...state, [STATE_KEY]: entry }, '');
@@ -121,6 +123,18 @@ function createCoordinator(view: Window, router: Router, location: Location, des
   function stopTimer(): void {
     if (timer !== undefined) view.clearTimeout(timer);
     timer = undefined;
+  }
+
+  function discardCurrentMeasurement(key: string): void {
+    // During traversal the paused source still owns its unflushed measurement.
+    const id = untracked(visit)?.entry;
+    if (id === undefined) return;
+    const snapshots = pending.get(id);
+    snapshots?.delete(key);
+    if (snapshots?.size === 0) {
+      pending.delete(id);
+      stopTimer();
+    }
   }
 
   function flush(): void {
@@ -308,9 +322,10 @@ function createCoordinator(view: Window, router: Router, location: Location, des
       (event instanceof NavigationCancel || event instanceof NavigationError) &&
       !hasSuccessor(event)
     ) {
-      // The Router can erase our namespace on rejection. This visit never paused,
-      // so keep its signal alive and flush newer measurements after repairing it.
-      repairSource(readState());
+      // Keep an opted-in visit and its signal alive. With no region left, reconcile
+      // the settled entry so a later opt-in can start fresh if the Router erased it.
+      if (registrations.size) repairSource(readState());
+      else resume();
     }
     flush();
   }
@@ -375,12 +390,7 @@ function createCoordinator(view: Window, router: Router, location: Location, des
       const registration = { capture, port };
       group.add(registration);
       registrations.set(key, group);
-      const id = untracked(visit)?.entry;
-      if (group.size > 1 && id !== undefined) {
-        const snapshots = pending.get(id);
-        snapshots?.delete(key);
-        if (snapshots?.size === 0) pending.delete(id);
-      }
+      if (group.size > 1) discardCurrentMeasurement(key);
       ensureEntry();
       registrationRevision.update((revision) => revision + 1);
       const unique = () => {
@@ -417,8 +427,11 @@ function createCoordinator(view: Window, router: Router, location: Location, des
           if (unique()) record(key, value);
         },
         unregister() {
-          group.delete(registration);
-          if (!group.size) registrations.delete(key);
+          if (!group.delete(registration)) return;
+          if (!group.size) {
+            registrations.delete(key);
+            discardCurrentMeasurement(key);
+          }
           registrationRevision.update((revision) => revision + 1);
         },
       };

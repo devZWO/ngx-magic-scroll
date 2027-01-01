@@ -482,6 +482,62 @@ describe('history position entry coordination', () => {
     expect(coordinator.visit()?.entry).toBeUndefined();
   });
 
+  it('discards a queued capture on opt-out without removing saved progress', () => {
+    const { coordinator } = fixture();
+    const region = coordinator.register('section', () => null);
+    region.record(first);
+    vi.runOnlyPendingTimers();
+    const replace = vi.spyOn(history, 'replaceState');
+    const timer = vi.spyOn(window, 'setTimeout');
+    region.record(second);
+    const queued = timer.mock.calls.at(-1)![0] as () => void;
+    region.unregister();
+    queued();
+    vi.runOnlyPendingTimers();
+    expect(replace).not.toHaveBeenCalled();
+    expect(history.state[key].positions).toEqual({ section: first });
+
+    const again = coordinator.register('section', () => null);
+    vi.runOnlyPendingTimers();
+    expect(replace).not.toHaveBeenCalled();
+    again.record(second);
+    // A stale cleanup must not unregister the new owner of the same key.
+    region.unregister();
+    vi.runOnlyPendingTimers();
+    expect(history.state[key].positions).toEqual({ section: second });
+  });
+
+  it('flushes only the still registered region when a peer opts out', () => {
+    const { coordinator } = fixture();
+    const left = coordinator.register('left', () => null);
+    const right = coordinator.register('right', () => null);
+    left.record(first);
+    right.record(second);
+    left.unregister();
+    vi.runOnlyPendingTimers();
+    expect(history.state[key].positions).toEqual({ right: second });
+  });
+
+  it('does not flush an earlier visit on traversal without an opted-in region', () => {
+    const { coordinator, pop, start, end } = fixture();
+    const region = coordinator.register('section', () => null);
+    const source = history.state;
+    start(2);
+    history.replaceState({ navigationId: 2 }, '');
+    end(2);
+    const destination = history.state;
+    region.record(first);
+    pop(3, source);
+    region.unregister();
+    pop(4, destination);
+    const replace = vi.spyOn(history, 'replaceState');
+    vi.runOnlyPendingTimers();
+    expect(replace).not.toHaveBeenCalled();
+    expect(history.state).toEqual(destination);
+    const recreated = coordinator.register('section', () => null);
+    expect(recreated.snapshot(coordinator.visit()!)).toEqual(first);
+  });
+
   it('leaves non-record application state untouched', () => {
     const { coordinator } = fixture();
     history.replaceState(['foreign', 10], '');

@@ -9,6 +9,12 @@ Automatic reading progress SHALL default to disabled. When enabled, the library 
 - **WHEN** the option is omitted or disabled, including a local opt-out of an inherited setting
 - **THEN** the feature adds no history writes or snapshot replay and leaves ordinary fragment behavior unchanged
 
+#### Scenario: Opt-out with queued measurements
+
+- **WHEN** a region opts out on the current visit before a queued measurement is saved
+- **THEN** discard that measurement without deleting stored progress or suppressing other registered regions
+- **AND** while no region is registered, even a delayed callback or a traversal with pending measurements cannot write progress
+
 #### Scenario: Two visits to one URL
 
 - **WHEN** two entries share a URL and anchor but hold different positions
@@ -120,17 +126,23 @@ Automatic progress restoration MUST yield to relevant user input, an admitted co
 
 ### Requirement: POS-08 Continue after a failed departure
 
-If the original view remains active, the library SHALL preserve the current reading context and resume eligible tracking. Recovery MUST NOT initiate a navigation, scroll, transfer focus, reapply a fragment or replay a snapshot. The Router retains ownership of rollback.
+If the original view remains active, the library SHALL preserve the current reading context and resume eligible tracking. Repair of progress metadata MUST require an active registration at the time of the write. Recovery MUST NOT initiate a navigation, scroll, transfer focus, reapply a fragment or replay a snapshot. The Router retains ownership of rollback.
+
+#### Scenario: Rejection after the last region opts out
+
+- **WHEN** the Router drops progress metadata while rejecting a departure or a fragment publication with no region registered
+- **THEN** leave the Router's settled state untouched
+- **AND** a later opt-in on the same view can record fresh progress without replaying the rejected request
 
 #### Scenario: Guard rejection or navigation error
 
-- **WHEN** the Router replaces state but the source visit is reliably identified
+- **WHEN** a region remains registered and the Router replaces state but the source visit is reliably identified
 - **THEN** resume that association, prefer current measurements and retain valid snapshots for temporarily unmeasurable regions
 - **AND** merge only owned metadata into the latest state without recreating lost foreign data
 
 #### Scenario: Fragment publication rejected in place
 
-- **WHEN** a guard rejects a library fragment replacement and the Router drops progress metadata on the confirmed current entry
+- **WHEN** a region remains registered, a guard rejects a library fragment replacement and the Router drops progress metadata on the confirmed current entry
 - **THEN** restore only the owned metadata in the latest state and retain the visit, its abort signal and any newer measurements
 - **AND** a later independent scroll can be saved and resumed on Back without replaying the rejected fragment
 - **AND** do not repair a different entry, an unresolved traversal or a navigation awaiting its successor

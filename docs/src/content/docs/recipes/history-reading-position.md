@@ -109,9 +109,11 @@ MagicScroll checks the current scrollport before applying a saved position. If m
 
 After scrolling publishes a fragment, a new application navigation can carry a copy of `history.state`. The new entry gets its own reading position. Pass only the application fields you need and let MagicScroll manage its private metadata.
 
-If a guard rejects just the fragment update, the reader stays in place. When Angular removes the metadata and the original entry can be confirmed, MagicScroll repairs its own progress and continues tracking. A later scroll can then set the position for the next Back.
+Setting `historyPosition: false` discards that region’s queued measurement for the current visit. Other enabled regions keep tracking. Disabling the last region stops automatic saves and repairs without erasing positions already stored. Angular can still replace the entry during rollback. Re-enable the option to record new progress on the same view.
 
-Angular controls the result of a rejected departure. MagicScroll keeps the current view in place, resumes eligible measurement after settlement and does not issue a compensating navigation. It can repair its own metadata when it can identify the source. It never restores a saved copy of the entire application state.
+If a guard rejects just the fragment update while tracking is enabled, the reader stays in place. When Angular removes the metadata and the original entry can be confirmed, MagicScroll repairs its own progress and continues tracking. A later scroll can then set the position for the next Back.
+
+Angular controls the result of a rejected departure. MagicScroll keeps the current view in place, resumes eligible measurement after settlement and does not issue a compensating navigation. It can repair its own metadata while a region remains registered and the source can be identified. It never restores a saved copy of the entire application state.
 
 | Router cancellation policy | Integration consequence                                                                                                                                                                      |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
