@@ -21,6 +21,12 @@ Automatic reading progress SHALL default to disabled. When enabled, the library 
 - **THEN** keep the latest eligible measurement with the source entry without writing it into the destination
 - **AND** a passive replacement of the same entry retains progress without creating another entry
 
+#### Scenario: First opt-in during fragment publication
+
+- **WHEN** the first region opts in during a library fragment replacement
+- **THEN** start normal tracking once the Router settles, including a skip or failure without a successor
+- **AND** keep any existing visit intact and any pending traversal paused until its own settlement
+
 #### Scenario: Independent ownership
 
 - **WHEN** two uniquely keyed regions use separate scrollports
@@ -56,6 +62,12 @@ On genuine traversal the library SHALL prefer valid matching progress to ordinar
 - **THEN** wait reactively without polling or a timeout that authorizes movement
 - **AND** an empty result, loading error or missing element alone cannot confirm absence
 
+#### Scenario: Target changes during alignment
+
+- **WHEN** the saved element is replaced or temporarily loses its layout box after the first automatic movement but before settlement
+- **THEN** cancel alignment and use the actual position for subsequent preservation without replaying the fragment
+- **AND** definitive absence still permits the single fallback and explicit restoration retains its unavailable result on target loss
+
 #### Scenario: Single fallback
 
 - **WHEN** progress is missing, invalid or unusable, or the application definitively confirms absence
@@ -80,8 +92,15 @@ Automatic progress restoration MUST yield to relevant user input, an admitted co
 
 #### Scenario: Interruption before Router activation
 
-- **WHEN** the reader scrolls in the region or successfully navigates explicitly after the browser switches entries but before a Router navigation ID exists
+- **WHEN** the reader scrolls in the region, presses its scrollbar or requests an eligible regional target after the browser switches entries but before a Router navigation ID exists
 - **THEN** late activation, data readiness and queued work cannot cause old alignment, fallback, focus transfer or a stale write
+- **AND** this holds even before a scrollbar drag moves and when the Router skips a same-URL traversal
+
+#### Scenario: Regional target admission
+
+- **WHEN** `scrollTo()` cannot resolve an eligible regional target before activation or during a history wait
+- **THEN** keep the return pending without queuing a future scroll to the missing target
+- **AND** an eligible target supersedes the return even if already visible and no scroll is executed
 
 #### Scenario: Rejected replacement
 

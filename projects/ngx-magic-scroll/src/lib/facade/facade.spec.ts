@@ -729,6 +729,112 @@ describe('restorePosition', () => {
       };
     }
 
+    it.each(['replacement', 'hidden', 'confirmed absent'])(
+      'only falls back on confirmed absence after history movement (%s)',
+      async (change) => {
+        const { depart, pop, target, container, hide, absent, render, scroll } = historyFixture();
+        const entry = depart(2);
+        container.scrollTop = 0;
+        pop(entry, 3, false);
+        await frames(1);
+        expect(container.scrollTop).toBe(180);
+        if (change === 'replacement') {
+          const replacement = document.createElement('section');
+          replacement.id = target.id;
+          target.replaceWith(replacement);
+          setLayoutBox(replacement);
+          replacement.getBoundingClientRect = () => rect(104 + 280 - container.scrollTop, 100);
+        } else {
+          hide();
+          if (change === 'confirmed absent') absent.set(true);
+        }
+        render();
+        await frames();
+        render();
+        await frames();
+        render();
+        expect(container.scrollTo).toHaveBeenCalledOnce();
+        if (change === 'confirmed absent') {
+          expect(scroll.scroll).toHaveBeenCalledExactlyOnceWith(
+            'item-1',
+            expect.objectContaining({ behavior: 'instant' }),
+          );
+        } else {
+          expect(scroll.scroll).not.toHaveBeenCalled();
+          expect(container.scrollTop).toBe(180);
+        }
+      },
+    );
+
+    it.each(['before activation', 'while waiting'])(
+      'keeps the return pending when scrollTo misses its target %s',
+      async (phase) => {
+        const { depart, pop, host, target, container, hide, render, scroll } = historyFixture();
+        const entry = depart(2);
+        container.scrollTop = 0;
+        hide();
+        const miss = () => expect(host.scroll().scrollTo('missing-target')).toBe(false);
+        pop(entry, 3, false, {
+          beforeRouter: () => {
+            if (phase === 'before activation') miss();
+          },
+        });
+        if (phase === 'while waiting') miss();
+        setLayoutBox(target);
+        MutationObserverStub.instances.forEach((observer) => observer.trigger());
+        render();
+        await frames();
+        expect(container.scrollTop).toBe(180);
+        expect(scroll.scroll).not.toHaveBeenCalled();
+      },
+    );
+
+    it('honours an eligible scrollTo even when the target is already in view', async () => {
+      const { depart, pop, host, container, scroll } = historyFixture();
+      const entry = depart(2);
+      container.scrollTop = 0;
+      pop(entry, 3, true, {
+        beforeRouter: () => {
+          scroll.scroll.mockReturnValueOnce(false);
+          expect(host.scroll().scrollTo('item-2', { ignoreWhenInView: 'full' })).toBe(false);
+        },
+      });
+      await frames();
+      expect(scroll.scroll).toHaveBeenCalledOnce();
+      expect(container.scrollTo).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { skipped: false, press: 'drag' },
+      { skipped: true, press: 'drag' },
+      { skipped: false, press: 'stationary' },
+      { skipped: true, press: 'content' },
+    ])(
+      'distinguishes scrollbar input from content before Router activation ($press, skipped: $skipped)',
+      async ({ skipped, press }) => {
+        const { depart, pop, container, scroll, render, target, hide } = historyFixture();
+        const entry = depart(2);
+        container.scrollTop = 0;
+        mockScrollbar(container);
+        hide();
+        pop(entry, 3, skipped, {
+          beforeRouter: () => {
+            pressScrollbar(container, { clientX: press === 'content' ? 40 : 95 });
+            if (press === 'drag') {
+              container.scrollTop = 71;
+              container.dispatchEvent(new Event('scroll'));
+            }
+          },
+        });
+        setLayoutBox(target);
+        MutationObserverStub.instances.forEach((observer) => observer.trigger());
+        render();
+        await frames();
+        expect(container.scrollTop).toBe(press === 'content' ? 180 : press === 'drag' ? 71 : 0);
+        expect(scroll.scroll).not.toHaveBeenCalled();
+      },
+    );
+
     it('does not create private state without opt-in', () => {
       const { release } = historyFixture(false);
       vi.advanceTimersByTime(600);
@@ -3974,9 +4080,13 @@ it.each([false, true])(
   },
 );
 
-it.each([false, true])(
-  'finishes native fragment scrolling at the intended reading line (resize observed: %s)',
-  (observe) => {
+it.each([
+  { observe: false, removed: false },
+  { observe: true, removed: false },
+  { observe: true, removed: true },
+])(
+  'realigns only surviving native fragment targets (resize: $observe, removed: $removed)',
+  ({ observe, removed }) => {
     vi.useFakeTimers();
     const { host, container, region, render, scroll, router } = setup('item-1', 1);
     host.options.set({ anchorPrefixes: ['item-'], preserveOnResize: observe });
@@ -3997,11 +4107,16 @@ it.each([false, true])(
     render();
     scroll.scroll.mockClear();
 
+    if (removed) target.remove();
     target.getBoundingClientRect = () => rect(550);
     window.dispatchEvent(new Event('resize'));
     container.dispatchEvent(new Event('scrollend'));
     vi.advanceTimersByTime(700);
 
+    if (removed) {
+      expect(scroll.scroll).not.toHaveBeenCalled();
+      return;
+    }
     expect(scroll.scroll).toHaveBeenLastCalledWith(
       'item-2',
       expect.objectContaining({ behavior: 'instant', displacement: 0 }),

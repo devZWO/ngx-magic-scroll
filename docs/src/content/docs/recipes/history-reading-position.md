@@ -93,6 +93,10 @@ For a store with cached content, expose the policy through the existing `ScrollD
 
 A source with `null` or `undefined` data also waits. An empty array is ready but cannot establish that an individual target is absent. On error, keep the source unready until retry succeeds or explicitly allow a usable cache. No timeout overrides the application's decision. A relevant gesture, another navigation or region teardown cancels the wait.
 
+Before the first movement, MagicScroll measures a replacement element with the same ID again. Once movement starts, replacing or temporarily hiding the target stops alignment at the current position. This avoids a second jump to the fragment. Use `isAnchorAbsent` only when the application can confirm the target is gone.
+
+Pressing the regional scrollbar takes control immediately, even before the Router handles Back or Forward. A call to `scrollTo()` takes control when it resolves an eligible target in this region. A missing target leaves the return pending. An already visible target can take control without moving. Both calls can return `false`.
+
 A later refresh does not replay a completed history request. Ordinary position preservation follows its own settings. An explicit `restorePosition()` can still position a measurable target while the source is loading.
 
 ### Integrating with the Router

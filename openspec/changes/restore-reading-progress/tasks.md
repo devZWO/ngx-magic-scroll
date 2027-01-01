@@ -27,6 +27,8 @@
 - [x] 4.2 Run real guard journeys with PathLocationStrategy under replace/deferred and computed/deferred. Retain HashLocationStrategy coverage. Exercise both rejected Back and Forward. Inspect temporary and settled entries for independent positions and foreign state, including concurrent edits.
 - [x] 4.3 Start within B. Reject an imperative departure with a pending spy update. Distinguish Router effects from library effects throughout. Verify no library jump, focus transfer, extra entry, stale publication or fragment replay. Scroll to C, leave successfully and return to C at the new displacement.
 - [x] 4.4 Cover a temporarily unmeasurable region, safe reassociation, failed history writes and recovery on the next visit. Recheck stale debounce callbacks after teardown. Synchronize on events and readiness without fixed sleeps.
+- [x] 4.5 Exercise first opt-in during fragment publication, including skip, failure, supersession and overlap with a paused traversal.
+- [x] 4.6 Distinguish transient target loss after movement from confirmed absence. Cover rejected and already-visible scroll targets and scrollbar input before both activation paths.
 
 ## 5. Delivery
 

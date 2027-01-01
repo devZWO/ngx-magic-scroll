@@ -191,6 +191,16 @@ function createCoordinator(view: Window, router: Router, location: Location, des
     }
   }
 
+  function hasSuccessor(
+    event: NavigationEnd | NavigationSkipped | NavigationCancel | NavigationError,
+  ): boolean {
+    return (
+      event instanceof NavigationCancel &&
+      (event.code === NavigationCancellationCode.SupersededByNewNavigation ||
+        event.code === NavigationCancellationCode.Redirect)
+    );
+  }
+
   const inFlight = untracked(router.currentNavigation);
   if (!inFlight) activate('new');
 
@@ -226,7 +236,7 @@ function createCoordinator(view: Window, router: Router, location: Location, des
       navigation = { id: event.id, target: readEntry(event.restoredState) };
     } else if (event instanceof NavigationEnd) {
       if (library) {
-        finishReplacement();
+        finishReplacement(event);
         return;
       }
       const entry = readEntry(readState());
@@ -252,7 +262,7 @@ function createCoordinator(view: Window, router: Router, location: Location, des
         const matches = entry?.id === browserTraversal.entry;
         arrive(matches ? entry : undefined, browserTraversal.token);
       } else if (library) {
-        finishReplacement();
+        finishReplacement(event);
       } else if (navigation?.id === event.id || browserTraversal) {
         resume();
       }
@@ -261,14 +271,9 @@ function createCoordinator(view: Window, router: Router, location: Location, des
         navigation = undefined;
       }
     } else if (event instanceof NavigationCancel || event instanceof NavigationError) {
-      if (library) finishReplacement();
+      if (library) finishReplacement(event);
       else if (navigation?.id === event.id || inFlight?.id === event.id) {
-        if (
-          event instanceof NavigationCancel &&
-          (event.code === NavigationCancellationCode.SupersededByNewNavigation ||
-            event.code === NavigationCancellationCode.Redirect)
-        )
-          return;
+        if (hasSuccessor(event)) return;
         // An eager push or a browser traversal may have changed the physical
         // entry. A replacement at that slot cannot inherit the original id.
         const displaced =
@@ -283,8 +288,20 @@ function createCoordinator(view: Window, router: Router, location: Location, des
     }
   });
 
-  function finishReplacement(): void {
+  function finishReplacement(
+    event: NavigationEnd | NavigationSkipped | NavigationCancel | NavigationError,
+  ): void {
     fragmentReplacement = undefined;
+    // Lazy opt-in can miss NavigationStart. A paused visit still has an active identity.
+    if (
+      !active &&
+      !browserTraversal &&
+      !navigation &&
+      returningTo === undefined &&
+      !hasSuccessor(event)
+    ) {
+      activate('new');
+    }
     flush();
   }
 

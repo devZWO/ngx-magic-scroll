@@ -27,7 +27,12 @@ const second = { anchor: 'project', displacement: -520.5 };
 
 type BrowserEvent = Parameters<Parameters<Location['subscribe']>[0]>[0];
 
-function fixture(inFlight = false) {
+const publication = {
+  info: { [MAGIC_SCROLL_ORIGIN_KEY]: MAGIC_SCROLL_ORIGIN_SCROLL_SPY },
+  replaceUrl: true,
+};
+
+function fixture(inFlight: boolean | 'publication' = false) {
   const events = new Subject<Event>();
   const browser = new Subject<BrowserEvent>();
   const currentNavigation = signal<Navigation | null>(null);
@@ -43,7 +48,7 @@ function fixture(inFlight = false) {
       abort: () => undefined,
     });
   };
-  if (inFlight) next(1, 'imperative');
+  if (inFlight) next(1, 'imperative', inFlight === 'publication' ? publication : {});
   TestBed.configureTestingModule({
     providers: [
       {
@@ -173,6 +178,54 @@ describe('history position entry coordination', () => {
     pop(4, copied);
     expect(section.snapshot(coordinator.visit()!)).toBeUndefined();
   });
+
+  it.each([
+    new NavigationEnd(1, url, url),
+    new NavigationSkipped(1, url, '', NavigationSkippedCode.IgnoredSameUrlNavigation),
+    new NavigationCancel(1, url, 'guard', NavigationCancellationCode.GuardRejected),
+    new NavigationError(1, url, Error('failed')),
+  ])('starts capture when the first fragment replacement settles ($type)', (event) => {
+    const { coordinator, events } = fixture('publication');
+    const reader = coordinator.register('reader', () => first);
+    expect(coordinator.visit()).toBeUndefined();
+    expect(history.state[key]).toBeUndefined();
+    events.next(event);
+    expect(coordinator.visit()).toMatchObject({ traversal: false, continuation: false });
+    coordinator.ensureEntry();
+    reader.record(first);
+    vi.runOnlyPendingTimers();
+    expect(history.state[key].positions.reader).toEqual(first);
+    expect(history.state.custom).toBe('keep');
+  });
+
+  it.each([
+    NavigationCancellationCode.Redirect,
+    NavigationCancellationCode.SupersededByNewNavigation,
+  ])('waits for the successor of an interrupted first replacement (%s)', (code) => {
+    const { coordinator, events, start, end } = fixture('publication');
+    coordinator.register('reader', () => first);
+    events.next(new NavigationCancel(1, url, 'interrupted', code));
+    expect(coordinator.visit()).toBeUndefined();
+    start(2);
+    end(2);
+    expect(coordinator.visit()?.entry).toBeDefined();
+  });
+
+  it.each([false, true])(
+    'keeps a pending popstate paused across publication (lazy: %s)',
+    (lazy) => {
+      const { coordinator, browser, events, next } = fixture(lazy ? 'publication' : false);
+      coordinator.register('reader', () => first);
+      browser.next({ pop: true, type: 'popstate', url, state: history.state });
+      if (!lazy) {
+        next(2, 'imperative', publication);
+        events.next(new NavigationStart(2, url));
+      }
+      const id = lazy ? 1 : 2;
+      events.next(new NavigationEnd(id, url, url));
+      expect(coordinator.visit()).toBeUndefined();
+    },
+  );
 
   it('defers writes during a library replacement and preserves the visit and its signal', () => {
     const { coordinator, next, events, end } = fixture();

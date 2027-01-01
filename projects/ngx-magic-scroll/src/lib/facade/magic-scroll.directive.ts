@@ -1348,8 +1348,7 @@ export class MagicScrollDirective {
         !view.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
       isCurrent: () =>
         this.positionRestore === task && this.host.isConnected && (history?.isCurrent() ?? true),
-      retryReadiness: () => !!history && !moved,
-      ownsPort: history?.ownsPort,
+      history: history && { hasMoved: () => moved, ownsPort: history.ownsPort },
       findTarget: () => {
         // Check at observer notification and frame handoff. A refresh after the first
         // movement cannot restart a history request or suspend explicit restoration.
@@ -1451,6 +1450,9 @@ export class MagicScrollDirective {
    * @returns `true` if the target anchor was found and scrolling initiated; `false` otherwise.
    *
    * @remarks
+   * A missing regional target leaves pending history restoration intact. An eligible target
+   * supersedes it even when the target is already visible and this call returns `false`.
+   *
    * Successful execution immediately synchronizes `liveAnchor` with the target and the router
    * `fragment` with its nearest public anchor, overriding any in-flight debounce delays.
    *
@@ -1459,16 +1461,18 @@ export class MagicScrollDirective {
    * a temporary `tabindex="-1"` is applied and removed upon blur or directive destruction.
    */
   scrollTo(anchor: string, options: MagicScrollToOptions = {}): boolean {
+    this.cancelScheduledFocus();
+    const clean = anchor.replace(/^#/, '');
+    const targetEl = this.anchors().find((el) => el.id === clean);
+    // Admission depends on the regional target. An accepted target may already be visible.
+    if (!targetEl) return false;
     this.supersedeHistoryPosition();
     this.positionRestore?.cancel();
     this.refreshTarget();
     this.prepareRevealForNavigation();
     this.restorationScroll = undefined;
-    this.cancelScheduledFocus();
     this.discardPendingPublication();
-    const clean = anchor.replace(/^#/, '');
-    const targetEl = this.anchors().find((el) => el.id === clean);
-    const willScroll = targetEl ? this.willScroll(targetEl, options) : false;
+    const willScroll = this.willScroll(targetEl, options);
     const behavior = options.behavior ?? this.options().behavior.interaction;
     const isSmooth = willScroll && this.hasSmoothScrollBehavior(behavior);
     if (isSmooth) {
@@ -1501,7 +1505,7 @@ export class MagicScrollDirective {
         this.fragment.cancelPendingIntentionalPublication();
       }
     }
-    if (options.focus && targetEl) {
+    if (options.focus) {
       if (executed && willScroll && this.hasSmoothScrollBehavior(behavior)) {
         this.scheduleFocus(targetEl);
       } else {
@@ -2223,6 +2227,7 @@ export class MagicScrollDirective {
     }
 
     this.scrollbarPress = { pointerId: event.pointerId, clientY: event.clientY };
+    this.supersedeHistoryPosition();
     this.positionRestore?.cancel();
     this.nativeCompletionScroll = undefined;
     const reveal = this.revealScroll;
