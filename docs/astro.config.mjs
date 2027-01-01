@@ -48,6 +48,7 @@ export default defineConfig({
                 { slug: 'recipes/wait-for-anchor' },
                 { slug: 'recipes/local-anchors' },
                 { slug: 'recipes/return-to-list' },
+                { slug: 'recipes/history-reading-position' },
               ],
             },
             {

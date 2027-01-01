@@ -7,6 +7,10 @@ export const routes: Routes = [
   { path: '', pathMatch: 'full', redirectTo: 'document' },
   { path: 'master-detail', component: MasterDetailExample },
   { path: 'document', component: DocumentExample },
+  {
+    path: 'document/detail/:paragraph',
+    loadComponent: () => import('./document-reading-detail').then((m) => m.DocumentReadingDetail),
+  },
   { path: 'navigation', component: NavigationExample, canDeactivate: [leaveDelayGuard] },
   { path: 'navigation/detail/:id', component: DetailExample },
   { path: 'drawer', component: DrawerExample },

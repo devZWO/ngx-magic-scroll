@@ -4,10 +4,16 @@
 
 ### Features
 
+- Opt in to per-entry reading-position restoration on browser Back/Forward with `MagicScrollOptions.historyPosition` ([#27](https://github.com/devZWO/ngx-magic-scroll/issues/27)). Restoration waits for the application’s `scrollSource` and a measurable anchor. Duplicate URLs can resume different positions without changing public links, focus, or unrelated history state. See the [Document demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/document) and [integration recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/history-reading-position/).
+
 - Add `MagicScrollDirective.resolvePublicAnchor(id)` to query the current public ID for a public or local target without scrolling, focusing, writing URL/history, or waiting for rendering. Applications remain responsible for creating and displaying the share link.
 - Add `MagicScrollDirective.waitForAnchor()` with a required `AbortSignal`, per-region latest-wins behavior, opt-in user-interaction cancellation, and `ready` / `cancelled` / `superseded` results. Waiting does not navigate, scroll, focus, load data, or alter restoration state.
 - Add a typed [wait-for-anchor recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/wait-for-anchor/) and a delayed-render Material Drawer demo flow.
 - Add `capturePosition()` and abortable `restorePosition()` for JSON reading-position snapshots in the same region across app-controlled layout changes. Restore preserves the signed public-anchor distance or clamps to the nearest scroll limit without moving focus or writing URL/history. The [layout-switch recipe](https://devzwo.github.io/ngx-magic-scroll/recipes/reading-position/) and Responsive Grid demo cover the workflow (#48).
+
+### Integrating reading history (#27)
+
+No migration is required when `historyPosition` is off. When enabling it, assign one owner per scrollport, bind `scrollSource` to usable data and retire any competing Back/Forward scroll handler for that region. A new visit keeps its own position even when the application copies history state. If a guard rejects a fragment update on the same entry, enabled regions keep tracking without replaying the fragment. Disabling the last region stops progress writes, including pending saves and rollback repairs. Angular still controls history rollback. Review the [integration and migration notes](https://devzwo.github.io/ngx-magic-scroll/recipes/history-reading-position/#integrating-with-the-router) for overlapping restoration, guard cancellation and browser defaults.
 
 ## Release v1.6.0 (2026-12-23)
 

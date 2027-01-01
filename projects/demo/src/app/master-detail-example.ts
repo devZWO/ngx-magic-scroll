@@ -32,7 +32,7 @@ import { ActiveZoneOverlay } from './active-zone-overlay';
     <h1>Master–Detail · Page scrolling</h1>
     <p>
       The index on the left scrolls independently. Details on the right expand to their full height
-      and scroll the document. Inspired by the portfolio editor in zwoPRO.
+      and scroll the document.
     </p>
     <app-scroll-options
       [(behavior)]="behavior"

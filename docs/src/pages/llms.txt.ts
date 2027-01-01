@@ -49,6 +49,13 @@ export const GET: APIRoute = () => {
 - Restore waits for the exact public anchor and returns completed, clamped, cancelled, or unavailable without moving focus or editing URL/history. It does not persist the snapshot or recover the same text after arbitrary reflow.
 - Use these methods only if the installed declarations expose them. \`scrollTo()\` is not equivalent. See the [layout-switch recipe](/ngx-magic-scroll/recipes/reading-position.md).
 
+## Resume Reading on Back and Forward (Unreleased)
+
+- Enable \`historyPosition: { regionKey: 'document-reader' }\` only when the installed declarations expose the option. The same URL can represent different saved positions, one per entry; fresh links and reloads still use the public fragment.
+- Enable one history owner per physical scrollport at each breakpoint. Automatic positioning waits for usable data from a bound \`scrollSource\` and a measurable anchor. Let the Router handle guard rollback.
+- Use an optional signal-backed \`isAnchorAbsent\` only to confirm absence from complete, successful data. A cancelled restore never falls back. On older installs use normal fragment restoration, not manual history offsets.
+- [History reading position recipe](/ngx-magic-scroll/recipes/history-reading-position.md) and [MagicScrollOptions.historyPosition](/ngx-magic-scroll/api/interfaces/magicscrolloptions.md#historyposition).
+
 ## Migration Guides
 
 - [v1.0 to v1.1](/ngx-magic-scroll/migrations/v1.0-to-v1.1.md): Upgrade guide for v1.1.0 layout preservation and focus navigation.

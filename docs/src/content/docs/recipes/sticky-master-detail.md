@@ -131,7 +131,7 @@ Update the sidebar to render the same loaded collection. Initial restoration the
 
 ## Scope and related recipes
 
-The layout follows the zwoPRO-inspired demo, but leaves application forms and store architecture out of the example. It uses the document for detail scrolling; CSS still determines whether an ancestor becomes the scroll container.
+The demo uses the document for detail scrolling. Your layout CSS determines whether an ancestor becomes the scroll container.
 
 - [Angular rxResource](../rx-resource/), [NgRx Signal Store](../ngrx-signal-store/) and [TanStack Query](../tanstack-query/) implement the corresponding data sources.
 - [Anchor navigation](../scroll-to-anchor/) explains explicit anchor selection and per-click overrides.

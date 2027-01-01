@@ -21,6 +21,11 @@ import {
   NavigationStart,
   Router,
 } from '@angular/router';
+import {
+  HISTORY_POSITION_COORDINATOR,
+  type HistoryPositionCoordinator,
+  type HistoryPositionVisit,
+} from '../navigation/history-position-coordinator';
 import { isLibraryNavigation, linkedRouteFragment } from '../navigation/linked-route-fragment';
 import { injectScrollableParentElement } from '../navigation/inject-scrollable-parent';
 import { NearestAnchorProvider } from '../navigation/nearest-anchor.provider';
@@ -36,7 +41,7 @@ import {
   isEligibleAnchor,
   isLocalAnchor,
 } from './anchor-rules';
-import { createRestorePositionTask } from './restore-position';
+import { createRestorePositionTask, isPositionSnapshot } from './restore-position';
 import { NO_SCROLL_SOURCE, readScrollSource, ScrollSource } from './scroll-source';
 import { createWaitForAnchorTask, hasVisibleLayoutBox } from './wait-for-anchor';
 
@@ -70,19 +75,6 @@ export type MagicScrollRestorePositionResult = {
   /** `completed` is within one CSS pixel; `clamped` settled at a physical scroll limit. */
   readonly status: 'completed' | 'clamped' | 'cancelled' | 'unavailable';
 };
-
-function isPositionSnapshot(value: unknown): value is MagicScrollPosition {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'anchor' in value &&
-    typeof value.anchor === 'string' &&
-    value.anchor.length > 0 &&
-    !value.anchor.startsWith('#') &&
-    'displacement' in value &&
-    Number.isFinite(value.displacement)
-  );
-}
 
 /** Options controlling a side-effect-free wait for an anchor to become measurable. */
 export type MagicScrollWaitForAnchorOptions = {
@@ -430,6 +422,23 @@ export class MagicScrollDirective {
     readonly scrollLeft: number;
   };
   private positionRestore?: ReturnType<typeof createRestorePositionTask>;
+  private historyRegion?: {
+    key: string;
+    coordinator: HistoryPositionCoordinator;
+    registration: ReturnType<HistoryPositionCoordinator['register']>;
+  };
+  private historyVisit?: HistoryPositionVisit;
+  private historyOverride?: HistoryPositionVisit['requestId'];
+  private historyCaptureBlocked = false;
+  private deferredHistoryDestination?: { target: string | null; browserFragment: boolean };
+  private readonly historyFallbackRevision = signal(0);
+  private readonly historyAnchor = signal<string | null>(null);
+  private readonly historyDataReady = computed(() => readScrollSource(this.scrollSource()).ready);
+  private readonly historyAnchorAbsent = computed(() => {
+    const anchor = this.historyAnchor();
+    const options = this.options().historyPosition;
+    return anchor !== null && options !== false && options.isAnchorAbsent?.(anchor) === true;
+  });
   private positionRestoreScroll?: {
     readonly target: HTMLElement | Document;
     readonly scrollable: HTMLElement;
@@ -446,6 +455,9 @@ export class MagicScrollDirective {
     router.events?.pipe(takeUntilDestroyed(destroyRef)).subscribe((event) => {
       if (event instanceof NavigationStart) {
         if (isLibraryNavigation(this.currentNavigation())) return;
+        this.deferredHistoryDestination = undefined;
+        if (this.historyRegion && event.navigationTrigger === 'popstate')
+          this.discardPendingPublication();
         this.positionRestore?.cancel();
         this.nativeCompletionScroll = undefined;
         if (!this.pendingReset()) return;
@@ -483,12 +495,15 @@ export class MagicScrollDirective {
         const browserTriggered = nav.trigger === 'popstate' || nav.trigger === 'hashchange';
         before.fragment = after.fragment = null;
         this.pendingReset.set(null);
-        this.prepareRouteDestination(
-          target,
+        const browserFragment =
           browserTriggered &&
-            target !== previous &&
-            router.serializeUrl(before) === router.serializeUrl(after),
-        );
+          target !== previous &&
+          router.serializeUrl(before) === router.serializeUrl(after);
+        if (nav.trigger === 'popstate' && this.historyRegion) {
+          this.deferredHistoryDestination = { target, browserFragment };
+        } else {
+          this.prepareRouteDestination(target, browserFragment);
+        }
         this.navigationRevision.set(event.id);
         return;
       }
@@ -511,6 +526,7 @@ export class MagicScrollDirective {
       this.document.defaultView?.addEventListener('resize', this.onResize);
     });
     destroyRef.onDestroy(() => {
+      this.historyRegion?.registration.unregister();
       this.positionRestore?.cancel();
       this.positionRestoreScroll = undefined;
       this.cancelActiveAnchorWait('cancelled');
@@ -647,6 +663,9 @@ export class MagicScrollDirective {
     // immediately once child elements/anchor attributes are attached to the host DOM.
     afterRenderEffect(() => {
       this.navigationRevision();
+      this.historyFallbackRevision();
+      // Resolve the visit before the fragment path (including initial rendering of a new region).
+      if (this.syncHistoryPosition()) return;
       const source = this.scrollSource();
       const state = readScrollSource(source);
       if (!state.ready) return;
@@ -819,6 +838,127 @@ export class MagicScrollDirective {
     return typeof raw === 'function' ? (raw as () => Navigation | null)() : (raw ?? null);
   }
 
+  private syncHistoryPosition(): boolean {
+    const options = this.options().historyPosition;
+    const key = options ? options.regionKey.trim() || undefined : undefined;
+    if (key !== this.historyRegion?.key) {
+      this.historyRegion?.registration.unregister();
+      if (this.historyAnchor()) this.positionRestore?.cancel();
+      this.historyAnchor.set(null);
+      this.historyRegion = undefined;
+      this.historyVisit = undefined;
+      if (key) {
+        const coordinator = this.injector.get(HISTORY_POSITION_COORDINATOR);
+        if (coordinator) {
+          const registration = coordinator.register(
+            key,
+            () => {
+              if (!this.historyCaptureBlocked && this.canCaptureHistory())
+                return this.capturePosition();
+              return null;
+            },
+            () =>
+              this.scrollable() ?? this.document.scrollingElement ?? this.document.documentElement,
+          );
+          this.historyRegion = { key, coordinator, registration };
+        }
+      }
+    }
+    const region = this.historyRegion;
+    // NavigationEnd can still see the source options of a reused view. Consume
+    // the deferred destination once, after Angular has bound the destination.
+    const deferred = this.deferredHistoryDestination;
+    this.deferredHistoryDestination = undefined;
+    if (!region) {
+      if (deferred) this.prepareRouteDestination(deferred.target, deferred.browserFragment);
+      return false;
+    }
+    region.coordinator.ensureEntry();
+    const visit = region.coordinator.visit();
+    if (!visit) return true;
+    const unique = region.registration.unique();
+
+    if (this.historyVisit !== visit) {
+      this.historyAnchor.set(null);
+      this.historyVisit = visit;
+      if (visit.continuation) {
+        // Observe future data changes without treating this continuation as one.
+        const ready = readScrollSource(this.scrollSource()).ready;
+        if (ready && !this.historyCaptureBlocked && this.canCaptureHistory()) {
+          region.registration.record(untracked(() => this.capturePosition()));
+        }
+        return true;
+      }
+      this.historyCaptureBlocked = false;
+      if (visit.traversal) {
+        this.historyCaptureBlocked = true;
+        if (this.historyOverride === visit.requestId) {
+          this.pendingDestination = null;
+          this.cancelDestinationRetry();
+          return true;
+        }
+        const snapshot = region.registration.snapshot(visit);
+        const fragment = this.route.snapshot.fragment;
+        const browserFragment = deferred?.browserFragment ?? false;
+        if (!snapshot) {
+          this.historyCaptureBlocked = false;
+          this.prepareRouteDestination(fragment, browserFragment);
+        } else {
+          this.pendingReset.set(null);
+          this.prepareRouteDestination(null);
+          this.initialized = true;
+          this.historyAnchor.set(snapshot.anchor);
+          const isCurrent = () =>
+            !visit.signal.aborted &&
+            !this.destroyRef.destroyed &&
+            this.historyRegion === region &&
+            region.registration.unique() &&
+            this.historyOverride !== visit.requestId;
+          void untracked(() =>
+            this.runPositionRestore(
+              snapshot,
+              {
+                signal: visit.signal,
+                behavior: this.options().behavior.restoration === 'smooth' ? 'smooth' : 'instant',
+              },
+              { isCurrent, ownsPort: region.registration.ownsPort },
+            ),
+          ).then(({ status }) => {
+            if (this.historyVisit !== visit || this.historyRegion !== region) return;
+            this.historyAnchor.set(null);
+            if (!isCurrent() || status === 'cancelled') return;
+            this.historyCaptureBlocked = false;
+            if (status === 'unavailable') {
+              this.prepareRouteDestination(fragment, browserFragment);
+              this.historyFallbackRevision.update((revision) => revision + 1);
+            }
+          });
+        }
+      }
+    }
+    if (this.historyAnchor()) {
+      // Track both signals even when the application keeps the same cached DOM on screen.
+      if (this.historyDataReady()) this.historyAnchorAbsent();
+      if (!unique) this.positionRestore?.cancel();
+      return true;
+    }
+    return false;
+  }
+
+  private canCaptureHistory(): boolean {
+    return (
+      this.initialized &&
+      !this.positionRestore &&
+      !this.pendingDestination &&
+      !this.pendingReset() &&
+      this.historyVisit === this.historyRegion?.coordinator.visit()
+    );
+  }
+
+  private supersedeHistoryPosition(): void {
+    this.historyOverride = this.historyRegion?.coordinator.currentRequestId();
+  }
+
   private prepareRouteDestination(target: string | null, browserFragmentNavigation = false): void {
     this.positionRestore?.cancel();
     this.positionRestoreScroll = undefined;
@@ -896,6 +1036,7 @@ export class MagicScrollDirective {
   }
 
   private canPublishPublicFragment(value: string | null | undefined): boolean {
+    if (this.historyRegion && !this.historyRegion.coordinator.visit()) return false;
     return Boolean(value && this.getPublicAnchorForId(value)?.id === value);
   }
 
@@ -921,6 +1062,7 @@ export class MagicScrollDirective {
    * A newer reset, destination, user scroll gesture or directive destruction cancels pending work.
    */
   async resetToStartAfter(update: () => boolean | Promise<boolean>): Promise<void> {
+    this.supersedeHistoryPosition();
     this.positionRestore?.cancel();
     const request = { committed: false };
     this.pendingReset.set(request);
@@ -977,6 +1119,7 @@ export class MagicScrollDirective {
     });
     if (!result) return false;
 
+    this.supersedeHistoryPosition();
     this.positionRestore?.cancel();
 
     this.discardPendingPublication();
@@ -1158,6 +1301,14 @@ export class MagicScrollDirective {
     position: MagicScrollPosition,
     options: MagicScrollRestorePositionOptions,
   ): Promise<MagicScrollRestorePositionResult> {
+    return this.runPositionRestore(position, options);
+  }
+
+  private runPositionRestore(
+    position: MagicScrollPosition,
+    options: MagicScrollRestorePositionOptions,
+    history?: { isCurrent: () => boolean; ownsPort: (port: HTMLElement) => boolean },
+  ): Promise<MagicScrollRestorePositionResult> {
     const view = this.document.defaultView;
     if (
       !view ||
@@ -1171,6 +1322,8 @@ export class MagicScrollDirective {
     }
     if (!isPositionSnapshot(position)) return Promise.resolve({ status: 'unavailable' });
 
+    // Only an admitted explicit restore may displace a waiting history request.
+    if (!history) this.supersedeHistoryPosition();
     const { anchor, displacement } = position;
     this.positionRestore?.cancel();
     this.refreshTarget();
@@ -1193,8 +1346,24 @@ export class MagicScrollDirective {
       smooth:
         options.behavior === 'smooth' &&
         !view.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
-      isCurrent: () => this.positionRestore === task && this.host.isConnected,
-      findTarget: () => this.findPositionAnchor(anchor),
+      isCurrent: () =>
+        this.positionRestore === task && this.host.isConnected && (history?.isCurrent() ?? true),
+      history: history && { hasMoved: () => moved, ownsPort: history.ownsPort },
+      findTarget: () => {
+        // Check at observer notification and frame handoff. A refresh after the first
+        // movement cannot restart a history request or suspend explicit restoration.
+        if (history && !moved && !this.historyDataReady()) return undefined;
+        const target = this.findPositionAnchor(anchor);
+        if (
+          history &&
+          this.historyAnchorAbsent() &&
+          (!target ||
+            (target !== 'unavailable' && !hasVisibleLayoutBox(target, this.host, this.document)))
+        ) {
+          return 'unavailable';
+        }
+        return target;
+      },
       measure: (target) => {
         this.refreshTarget();
         return this.service.measureAlignment(
@@ -1281,6 +1450,9 @@ export class MagicScrollDirective {
    * @returns `true` if the target anchor was found and scrolling initiated; `false` otherwise.
    *
    * @remarks
+   * A missing regional target leaves pending history restoration intact. An eligible target
+   * supersedes it even when the target is already visible and this call returns `false`.
+   *
    * Successful execution immediately synchronizes `liveAnchor` with the target and the router
    * `fragment` with its nearest public anchor, overriding any in-flight debounce delays.
    *
@@ -1289,15 +1461,18 @@ export class MagicScrollDirective {
    * a temporary `tabindex="-1"` is applied and removed upon blur or directive destruction.
    */
   scrollTo(anchor: string, options: MagicScrollToOptions = {}): boolean {
+    this.cancelScheduledFocus();
+    const clean = anchor.replace(/^#/, '');
+    const targetEl = this.anchors().find((el) => el.id === clean);
+    // Admission depends on the regional target. An accepted target may already be visible.
+    if (!targetEl) return false;
+    this.supersedeHistoryPosition();
     this.positionRestore?.cancel();
     this.refreshTarget();
     this.prepareRevealForNavigation();
     this.restorationScroll = undefined;
-    this.cancelScheduledFocus();
     this.discardPendingPublication();
-    const clean = anchor.replace(/^#/, '');
-    const targetEl = this.anchors().find((el) => el.id === clean);
-    const willScroll = targetEl ? this.willScroll(targetEl, options) : false;
+    const willScroll = this.willScroll(targetEl, options);
     const behavior = options.behavior ?? this.options().behavior.interaction;
     const isSmooth = willScroll && this.hasSmoothScrollBehavior(behavior);
     if (isSmooth) {
@@ -1330,7 +1505,7 @@ export class MagicScrollDirective {
         this.fragment.cancelPendingIntentionalPublication();
       }
     }
-    if (options.focus && targetEl) {
+    if (options.focus) {
       if (executed && willScroll && this.hasSmoothScrollBehavior(behavior)) {
         this.scheduleFocus(targetEl);
       } else {
@@ -2052,6 +2227,7 @@ export class MagicScrollDirective {
     }
 
     this.scrollbarPress = { pointerId: event.pointerId, clientY: event.clientY };
+    this.supersedeHistoryPosition();
     this.positionRestore?.cancel();
     this.nativeCompletionScroll = undefined;
     const reveal = this.revealScroll;
@@ -2138,8 +2314,13 @@ export class MagicScrollDirective {
    * and cancel delayed restorations prior to data readiness.
    */
   private readonly onUserIntent = (event?: Event) => {
-    if (this.positionRestore && event && this.isWaitUserInteraction(event)) {
-      this.positionRestore.cancel();
+    if (
+      (this.positionRestore || this.historyRegion) &&
+      event &&
+      this.isWaitUserInteraction(event)
+    ) {
+      this.supersedeHistoryPosition();
+      this.positionRestore?.cancel();
     }
     if (
       this.activeAnchorWait?.cancelOnUserInteraction &&
@@ -2325,6 +2506,15 @@ export class MagicScrollDirective {
         return;
       }
       this.revealScroll = undefined;
+    }
+    // A newer scroll can invalidate an already deferred spy value before its
+    // own debounce fires. Keep intentional commands and let the new sample win.
+    if (event && this.historyRegion && !this.historyRegion.coordinator.visit()) {
+      this.discardPendingPublication();
+    }
+    if (event && this.historyRegion?.registration.unique() && this.canCaptureHistory()) {
+      this.historyCaptureBlocked = false;
+      this.historyRegion.registration.record(this.capturePosition());
     }
     if (!this.smoothNavigation) {
       const anchor = this.resolveActiveAnchor();

@@ -1,3 +1,4 @@
+import type { MagicScrollPosition } from './magic-scroll.directive';
 import type { ElementAlignment } from '../navigation/scroll-service';
 import {
   createWaitForAnchorTask,
@@ -5,12 +6,29 @@ import {
   type WaitForAnchorOptions,
 } from './wait-for-anchor';
 
+export function isPositionSnapshot(value: unknown): value is MagicScrollPosition {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'anchor' in value &&
+    typeof value.anchor === 'string' &&
+    value.anchor.length > 0 &&
+    !value.anchor.startsWith('#') &&
+    'displacement' in value &&
+    Number.isFinite(value.displacement)
+  );
+}
+
 type RestoreStatus = 'completed' | 'clamped' | 'cancelled' | 'unavailable';
 
 interface RestoreTaskOptions extends Omit<WaitForAnchorOptions, 'findTarget'> {
   readonly view: Window;
   readonly smooth: boolean;
   readonly findTarget: () => HTMLElement | 'unavailable' | undefined;
+  readonly history?: {
+    readonly hasMoved: () => boolean;
+    readonly ownsPort: (port: HTMLElement) => boolean;
+  };
   readonly measure: (target: HTMLElement) => ElementAlignment;
   readonly move: (scrollable: HTMLElement, top: number) => void;
   readonly finish: (alignment: ElementAlignment | undefined) => void;
@@ -42,19 +60,30 @@ export function createRestorePositionTask(options: RestoreTaskOptions) {
   };
   const cancel = () => finish('cancelled');
 
-  const readiness = createWaitForAnchorTask({
-    ...options,
-    isCurrent: current,
-    findTarget: () => {
-      const candidate = options.findTarget();
-      if (candidate === 'unavailable') {
-        finish('unavailable');
-        return undefined;
-      }
-      if (candidate) target = candidate;
-      return candidate;
-    },
-  });
+  let readiness = createReadiness();
+  function createReadiness() {
+    return createWaitForAnchorTask({
+      ...options,
+      isCurrent: current,
+      findTarget: () => {
+        const candidate = options.findTarget();
+        if (candidate === 'unavailable') {
+          finish('unavailable');
+          return undefined;
+        }
+        if (candidate) target = candidate;
+        return candidate;
+      },
+    });
+  }
+
+  function waitForTarget(): void {
+    readiness.start();
+    void readiness.promise.then(({ status }) => {
+      if (status === 'ready' && current()) schedule();
+      else cancel();
+    });
+  }
 
   const schedule = () => {
     frame = options.view.requestAnimationFrame(align);
@@ -64,15 +93,26 @@ export function createRestorePositionTask(options: RestoreTaskOptions) {
     frame = undefined;
     // Revalidate the same element on every frame, not just at the readiness handoff.
     if (!current()) return cancel();
-    if (
-      options.findTarget() !== target ||
-      !hasVisibleLayoutBox(target, options.host, options.document)
-    ) {
-      return finish('unavailable');
+    const candidate = options.findTarget();
+    if (candidate !== target || !hasVisibleLayoutBox(target, options.host, options.document)) {
+      if (!options.history || candidate === 'unavailable') return finish('unavailable');
+      // After movement, transient DOM churn must not send the reader back to the fragment.
+      if (options.history.hasMoved()) return cancel();
+      // Each observer task is one-shot. Discard geometry from the invalidated frame.
+      stable = undefined;
+      animation = undefined;
+      scrollport = undefined;
+      readiness = createReadiness();
+      return waitForTarget();
     }
     const alignment = options.measure(target);
     const { scrollable, displacement, top, clamped } = alignment;
     scrollport ??= scrollable;
+    // A changed or contested port revokes automatic movement. Reporting an unavailable
+    // anchor here would start a second, competing fragment scroll on the new port.
+    if (options.history && (scrollable !== scrollport || !options.history.ownsPort(scrollable))) {
+      return cancel();
+    }
     if (scrollable !== scrollport || !Number.isFinite(top)) return finish('unavailable');
 
     const distance = Math.abs(top - scrollable.scrollTop);
@@ -106,11 +146,7 @@ export function createRestorePositionTask(options: RestoreTaskOptions) {
     cancel,
     start() {
       options.signal.addEventListener('abort', cancel, { once: true });
-      readiness.start();
-      void readiness.promise.then(({ status }) => {
-        if (status === 'ready' && current()) schedule();
-        else cancel();
-      });
+      waitForTarget();
     },
     layoutChanged() {
       stable = undefined;

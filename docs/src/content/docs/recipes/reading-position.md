@@ -3,6 +3,8 @@ title: Restore reading position after a layout switch
 description: Capture a JSON snapshot and restore the signed anchor-relative distance without navigation.
 ---
 
+For automatic restoration on browser Back and Forward, use the [history reading position opt-in](../history-reading-position/) rather than managing the snapshot yourself.
+
 Use this when switching layouts in the same logical scroll region. Keep anchor IDs stable and capture **before** changing the layout or replacing the cards. Keep the control that triggers the switch mounted so its focus stays in place.
 
 You can repeat the switch: if a deliberately selected or restored card still overlaps the reading area and is within one CSS pixel of its established position relative to the reading line, the next capture measures that card again, even if another card leads the row. Otherwise capture selects a measurable anchor from the current layout as usual.

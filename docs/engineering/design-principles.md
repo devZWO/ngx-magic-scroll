@@ -47,6 +47,8 @@ For example, the policy for which gestures interrupt a pending restoration can d
 
 ### Review examples
 
+- **An ambiguous return (DP-01, DP-12).** A rejected departure can lead to a compensating traversal. If authority for automatic movement remains unclear after settlement, preserve the current reading context. Verify that subsequent independent input still works. See the [accepted return policy](adr/0009-history-return.md).
+
 - **Back while a link target is loading (DP-01, DP-12).** A link starts navigation to B. Back activates the previous visit and invalidates the pending navigation. When B appears, the old request must leave scroll position, focus and URL alone. The return policy for the active visit determines the destination. Compare [INT-02 and INT-19](navigation-behavior.md) for related cases. This combined scenario needs separate verification.
 - **An invalid replacement arrives (DP-07, DP-12).** While a valid restore is waiting, submit a malformed snapshot or an already aborted request. The original restore must remain eligible to finish. See [INT-07 and INT-11](navigation-behavior.md) for restore and wait coverage.
 - **A target appears after interruption (DP-01, DP-12).** An interrupted restoration to B must leave the reader at C when B renders. A separate readiness wait can still report readiness if its own cancellation policy allows it. That result cannot revive the old navigation.

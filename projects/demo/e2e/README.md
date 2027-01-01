@@ -12,8 +12,13 @@ pnpm run e2e
 
 The suite runs in Chromium, Firefox and WebKit. Playwright starts the demo at `http://127.0.0.1:4210` if it is not already running. Outside CI, Playwright reuses an existing server at that address, which must serve the current library and demo. In CI, Playwright always starts its own server.
 
+A separate test application on `http://127.0.0.1:4211` uses PathLocationStrategy and a controllable guard. It runs only in the `history-tests` configuration. The ordinary demo keeps HashLocationStrategy. The guard journeys disable native restoration on their test pages to isolate library effects. They also distinguish a browser clearing focus from a scripted focus transfer.
+
 ## Verified behavior
 
+- The guard journeys exercise rejected Back, Forward and imperative navigations under both Angular cancellation policies with deferred URL updates. They check the provisional and settled entries, independent application state, movement, focus, resumed capture and opt-out on a reused view.
+
+- Reading position tests cover separate visits, normal fallback and cached content during a pending refresh. Sample scroll events and animation frames from before Back through data release with automatic corrections disabled.
 - Document: URL and anchor synchronization, preserved query parameters and history, prefix filtering on/off, debounce with a virtual clock, mouse wheel and keyboard input, first/last anchors and scroll limits.
 - Scroll service: actual intermediate positions during `smooth` scrolling, immediate jumps with `instant` even when CSS specifies `scroll-behavior: smooth`, CSS-dependent `auto`, offsets and unchanged outer scroll position.
 - Visibility rules: four modes for fully visible targets, each visible edge, targets above/below the viewport, and oversized targets with both edges outside. Skipping and actual movement are verified separately.

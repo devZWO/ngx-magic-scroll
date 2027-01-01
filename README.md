@@ -76,6 +76,11 @@ declarations expose both methods; `scrollTo()` is not a displacement-preserving 
 See the [layout-switch recipe](docs/src/content/docs/recipes/reading-position.md) and try the
 [Responsive Grid demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/responsive-grid).
 
+To resume different reading positions on browser Back and Forward even for the same URL, opt in
+with `MagicScrollOptions.historyPosition` when the installed declarations expose it. See the
+[history reading position recipe](docs/src/content/docs/recipes/history-reading-position.md) and
+try **Enable reading history** or **Try a pending refresh** in the [Document demo](https://devzwo.github.io/ngx-magic-scroll/demo/#/document).
+
 ## Workspace
 
 - `projects/ngx-magic-scroll`: publishable `@devzwo/ngx-magic-scroll` library (the Angular project retains its original local name).

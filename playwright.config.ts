@@ -23,10 +23,18 @@ export default defineConfig({
   reporter: [['list'], ['html', { open: 'never' }]],
   use: { baseURL: demoUrl, trace: 'retain-on-failure' },
   projects: isAllBrowsers ? allProjects : [allProjects[0]],
-  webServer: {
-    command: 'pnpm start',
-    url: demoUrl,
-    reuseExistingServer: !isCI,
-    timeout: 120_000,
-  },
+  webServer: [
+    {
+      command: 'pnpm start',
+      url: demoUrl,
+      reuseExistingServer: !isCI,
+      timeout: 120_000,
+    },
+    {
+      command: 'pnpm exec ng serve demo --configuration=history-tests',
+      url: 'http://127.0.0.1:4211',
+      reuseExistingServer: !isCI,
+      timeout: 120_000,
+    },
+  ],
 });

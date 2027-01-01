@@ -1255,21 +1255,25 @@ describe('route fragment', () => {
     expect(events.some((event) => event instanceof NavigationCancel)).toBe(false);
   });
 
-  it('recognizes info and state origin tags but treats popstate as external', () => {
+  it('requires a current fragment replacement even when an origin marker survives', () => {
     const tag = { __ngx_magic_scroll_origin: 'scroll-spy' };
+    const replacement = { info: tag, state: tag, replaceUrl: true };
     expect(isLibraryNavigation(undefined)).toBe(false);
     expect(isLibraryNavigation(null)).toBe(false);
-    expect(isLibraryNavigation(createNavigation('/a', { info: tag }))).toBe(true);
-    expect(isLibraryNavigation(createNavigation('/a', { info: 'external', state: tag }))).toBe(
-      true,
-    );
-    expect(
-      isLibraryNavigation(
-        createNavigation('/a', { info: { __ngx_magic_scroll_origin: 'external' }, state: {} }),
-      ),
-    ).toBe(false);
-    expect(isLibraryNavigation(createNavigation('/a', { state: tag }, 'popstate'))).toBe(false);
-    expect(isLibraryNavigation(createNavigation('/a', { info: tag }, 'popstate'))).toBe(true);
+    expect(isLibraryNavigation(createNavigation('/a', replacement))).toBe(true);
+    for (const extras of [
+      { info: tag },
+      { state: tag },
+      { info: 'external', state: tag, replaceUrl: true },
+      { ...replacement, info: { __ngx_magic_scroll_origin: 'external' } },
+      { ...replacement, state: undefined },
+      { ...replacement, replaceUrl: false },
+      { ...replacement, skipLocationChange: true },
+    ]) {
+      expect(isLibraryNavigation(createNavigation('/a', extras))).toBe(false);
+    }
+    expect(isLibraryNavigation(createNavigation('/a', replacement, 'popstate'))).toBe(false);
+    expect(isLibraryNavigation(createNavigation('/a', replacement, 'hashchange'))).toBe(false);
   });
 
   it('publishes a fragment when its publication guard allows the target', () => {
@@ -1654,7 +1658,11 @@ describe('route fragment', () => {
   it('continues publishing while a library-tagged navigation is active', () => {
     const { fragment, router } = setupWriter();
     router.currentNavigation.set(
-      createNavigation(router.url, { info: { __ngx_magic_scroll_origin: 'scroll-spy' } }),
+      createNavigation(router.url, {
+        replaceUrl: true,
+        info: { __ngx_magic_scroll_origin: 'scroll-spy' },
+        state: { __ngx_magic_scroll_origin: 'scroll-spy' },
+      }),
     );
 
     fragment.set('internal-replacement');
