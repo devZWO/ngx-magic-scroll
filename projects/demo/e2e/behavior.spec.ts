@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
 import { test, aligned, atOffset, pausePageClock, placeAnchor } from './fixtures';
 
@@ -22,16 +23,18 @@ async function openPendingList(page: Page) {
   return loading;
 }
 
-for (const { behavior, cssSmooth } of [
-  { behavior: 'smooth', cssSmooth: false },
-  { behavior: 'instant', cssSmooth: true },
-  { behavior: 'auto', cssSmooth: false },
-  { behavior: 'auto', cssSmooth: true },
+for (const { behavior, cssSmooth, reducedMotion } of [
+  { behavior: 'smooth', cssSmooth: false, reducedMotion: 'no-preference' as const },
+  { behavior: 'instant', cssSmooth: true, reducedMotion: 'no-preference' as const },
+  { behavior: 'auto', cssSmooth: false, reducedMotion: 'no-preference' as const },
+  { behavior: 'auto', cssSmooth: true, reducedMotion: 'no-preference' as const },
+  { behavior: 'auto', cssSmooth: true, reducedMotion: 'reduce' as const },
 ]) {
-  test(`document ${behavior} scrolling (CSS smooth: ${cssSmooth}) has the expected animation and keeps the page stationary`, async ({
+  test(`document ${behavior} scrolling (CSS smooth: ${cssSmooth}, motion: ${reducedMotion}) has the expected animation and keeps the page stationary`, async ({
     page,
   }) => {
     const offset = 20;
+    await page.emulateMedia({ reducedMotion });
     await page.goto('/#/document');
     await page.getByText('Options', { exact: true }).click();
     await page.getByLabel('Scroll behavior').selectOption(behavior);
@@ -96,14 +99,16 @@ for (const { behavior, cssSmooth } of [
   });
 }
 
-for (const { behavior, cssSmooth } of [
-  { behavior: 'instant', cssSmooth: false },
-  { behavior: 'smooth', cssSmooth: false },
-  { behavior: 'auto', cssSmooth: true },
+for (const { behavior, cssSmooth, reducedMotion } of [
+  { behavior: 'instant', cssSmooth: false, reducedMotion: 'no-preference' as const },
+  { behavior: 'smooth', cssSmooth: false, reducedMotion: 'no-preference' as const },
+  { behavior: 'auto', cssSmooth: true, reducedMotion: 'no-preference' as const },
+  { behavior: 'auto', cssSmooth: true, reducedMotion: 'reduce' as const },
 ]) {
-  test(`keyboard focus transfer follows ${behavior} scrolling and does not scroll the outer page`, async ({
+  test(`keyboard focus transfer follows ${behavior} scrolling with ${reducedMotion} motion and keeps the outer page stationary`, async ({
     page,
   }) => {
+    await page.emulateMedia({ reducedMotion });
     await page.goto('/#/document');
     if (behavior !== 'instant') {
       await page.getByText('Options', { exact: true }).click();
@@ -116,17 +121,41 @@ for (const { behavior, cssSmooth } of [
 
     const action = page.getByRole('button', { name: 'Jump to Chapter 3' });
     const target = page.locator('#kapitel-3');
+    await target.evaluate((el) => {
+      el.addEventListener(
+        'focus',
+        () => {
+          const viewport = document.querySelector<HTMLElement>('.viewport')!;
+          const top =
+            el.getBoundingClientRect().top -
+            viewport.getBoundingClientRect().top -
+            viewport.clientTop;
+          el.setAttribute('data-focus-aligned', String(Math.abs(top) < 1));
+        },
+        { once: true },
+      );
+    });
     await action.focus();
     const outerPosition = await page.evaluate(() => window.scrollY);
     await action.press('Enter');
+    await expect(page.getByRole('status', { name: 'Scroll result' })).toHaveText(
+      'Scrolling initiated; focus transfer requested.',
+    );
     await expect(target).toBeFocused();
+    await expect(target).toHaveAttribute('data-focus-aligned', 'true');
     await atOffset(page, '#kapitel-3', '.viewport', 0);
+    await expect(page).toHaveURL(/#kapitel-3$/);
     expect(await page.evaluate(() => window.scrollY)).toBe(outerPosition);
 
     await action.focus();
     await action.press('Enter');
     await expect(target).toBeFocused();
+    await expect(page).toHaveURL(/#kapitel-3$/);
     expect(await page.evaluate(() => window.scrollY)).toBe(outerPosition);
+
+    if (reducedMotion === 'reduce') {
+      expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    }
   });
 }
 

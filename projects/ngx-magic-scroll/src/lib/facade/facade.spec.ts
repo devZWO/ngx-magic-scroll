@@ -7611,6 +7611,60 @@ describe('subsequent router fragment navigation', () => {
       expect(document.activeElement).toBe(item1);
     });
 
+    it('does not focus a replacement element with the same id after smooth scrolling', () => {
+      const { container, region, host, render } = setup(null);
+      host.source.set([]);
+      render();
+
+      const original = region.querySelector<HTMLElement>('#item-1')!;
+      expect(host.scroll().scrollTo(original.id, { focus: true, behavior: 'smooth' })).toBe(true);
+
+      const replacement = document.createElement('section');
+      replacement.id = original.id;
+      region.replaceChild(replacement, original);
+      container.dispatchEvent(new Event('scrollend'));
+
+      expect(document.activeElement).not.toBe(original);
+      expect(document.activeElement).not.toBe(replacement);
+      expect(replacement.hasAttribute('tabindex')).toBe(false);
+    });
+
+    it('does not focus an anchor moved into a nested region while smooth scrolling', () => {
+      const { container, region, host, render } = setup(null);
+      host.source.set([]);
+      render();
+
+      const target = region.querySelector<HTMLElement>('#item-1')!;
+      expect(host.scroll().scrollTo(target.id, { focus: true, behavior: 'smooth' })).toBe(true);
+
+      const nestedRegion = document.createElement('div');
+      nestedRegion.setAttribute('magicScroll', '');
+      region.append(nestedRegion);
+      nestedRegion.append(target);
+      container.dispatchEvent(new Event('scrollend'));
+
+      expect(document.activeElement).not.toBe(target);
+      expect(target.hasAttribute('tabindex')).toBe(false);
+    });
+
+    it('keeps a later focus request on the new scroll container after a container change', () => {
+      const { container, region, host, render } = setup(null);
+      host.source.set([]);
+      render();
+
+      const item1 = region.querySelector<HTMLElement>('#item-1')!;
+      const item2 = region.querySelector<HTMLElement>('#item-2')!;
+      expect(host.scroll().scrollTo(item1.id, { focus: true, behavior: 'smooth' })).toBe(true);
+
+      region.style.overflowY = 'auto';
+      expect(host.scroll().scrollTo(item2.id, { focus: true, behavior: 'smooth' })).toBe(true);
+      container.dispatchEvent(new Event('scrollend'));
+      expect(document.activeElement).not.toBe(item2);
+
+      region.dispatchEvent(new Event('scrollend'));
+      expect(document.activeElement).toBe(item2);
+    });
+
     it('cancels pending focus when external router navigation or fragment clearing supersedes it', () => {
       const { container, region, host, render, routeFragment } = setup(null);
       host.source.set([]);
@@ -7705,21 +7759,27 @@ describe('subsequent router fragment navigation', () => {
     });
 
     it('cleans up temporary tabindex attributes and pending focus listeners on directive destruction', () => {
-      const { fixture, region, host, render } = setup(null);
+      const { fixture, container, region, host, render } = setup(null);
       host.source.set([]);
       render();
 
       const item1 = region.querySelector<HTMLElement>('#item-1')!;
+      const item2 = region.querySelector<HTMLElement>('#item-2')!;
+      const removeScrollEndListener = vi.spyOn(container, 'removeEventListener');
       expect(host.scroll().scrollTo('item-1', { focus: true, behavior: 'instant' })).toBe(true);
       expect(item1.getAttribute('tabindex')).toBe('-1');
 
       // Schedule another pending smooth focus
       host.scroll().scrollTo('item-2', { focus: true, behavior: 'smooth' });
+      removeScrollEndListener.mockClear();
 
       // Destroy directive / fixture
       fixture.destroy();
 
       expect(item1.hasAttribute('tabindex')).toBe(false);
+      expect(removeScrollEndListener).toHaveBeenCalledWith('scrollend', expect.any(Function));
+      container.dispatchEvent(new Event('scrollend'));
+      expect(document.activeElement).not.toBe(item2);
     });
 
     it('handles missing targets, non-focus calls, and SSR environments gracefully', () => {
