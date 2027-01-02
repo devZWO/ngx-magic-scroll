@@ -41,6 +41,7 @@ import {
   isEligibleAnchor,
   isLocalAnchor,
 } from './anchor-rules';
+import { createFocusManager } from './focus-management';
 import { createRestorePositionTask, isPositionSnapshot } from './restore-position';
 import { NO_SCROLL_SOURCE, readScrollSource, ScrollSource } from './scroll-source';
 import { createWaitForAnchorTask, hasVisibleLayoutBox } from './wait-for-anchor';
@@ -157,29 +158,6 @@ function isAtOverlayScrollbarEdge(
 }
 
 /**
- * Determines whether an element is naturally focusable by default or possesses an explicit tabindex.
- */
-function isNaturallyFocusable(el: HTMLElement): boolean {
-  if (el.hasAttribute('tabindex')) {
-    return true;
-  }
-  const tag = el.tagName.toLowerCase();
-  if (tag === 'button' || tag === 'select' || tag === 'textarea') {
-    return !(el as HTMLButtonElement | HTMLSelectElement | HTMLTextAreaElement).disabled;
-  }
-  if (tag === 'input') {
-    return (el as HTMLInputElement).type !== 'hidden' && !(el as HTMLInputElement).disabled;
-  }
-  if (tag === 'a' || tag === 'area') {
-    return el.hasAttribute('href');
-  }
-  if (tag === 'iframe') {
-    return true;
-  }
-  return false;
-}
-
-/**
  * Determines whether a keyboard event target is an interactive or editable text control.
  * Ensures typing and navigating within input fields, textareas, dropdowns, and contenteditable
  * areas do not mistakenly cancel pending initial scroll restoration.
@@ -263,6 +241,12 @@ export class MagicScrollDirective {
     resolveMagicScrollOptions(this.defaults, this.scrollOptions()),
   );
   private readonly document = inject(DOCUMENT);
+  private readonly focusManager = createFocusManager({
+    document: this.document,
+    isCurrentTarget: (target) => this.anchors().includes(target),
+    isScrollKeyOutsideEditableTarget: (event) =>
+      !isEditableTarget(event.target) && SCROLL_KEYS.has(event.key),
+  });
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private readonly service = inject(ScrollService);
   private readonly nearest = inject(NearestAnchorProvider);
@@ -392,18 +376,6 @@ export class MagicScrollDirective {
   /** Handle for the active coalesced requestAnimationFrame layout correction. */
   private layoutCorrectionFrameId?: number;
   private passiveReorderLayoutSettlement?: 'awaiting-observer' | (() => void);
-  /** Cleanups for elements given temporary tabindex="-1" to restore DOM state on blur or directive destruction. */
-  private readonly temporaryTabindexCleanups = new Set<() => void>();
-  /** Target element pending focus transfer after smooth scroll completion. */
-  private pendingFocusTarget?: HTMLElement;
-  /** Active scrollend event handler waiting for smooth scroll completion. */
-  private scrollEndHandler?: () => void;
-  /** Active EventTarget on which scrollEndHandler was registered. */
-  private scrollEndTarget?: EventTarget;
-  /** Safety timeout preventing a missed scrollend event from retaining a pending focus request. */
-  private focusTimeoutTimer?: ReturnType<typeof setTimeout>;
-  /** Element focused when the pending focus transfer was initiated. */
-  private focusInitiator?: Element | null;
   private smoothNavigation?: 'programmatic' | 'native-fragment';
   /** Flag indicating a deferred layout preservation request while smooth navigation was active. */
   private pendingLayoutPreservation = false;
@@ -536,14 +508,11 @@ export class MagicScrollDirective {
       this.discardPendingPublication();
       this.stickyDestination = null;
       this.cancelDestinationRetry();
-      this.cancelScheduledFocus();
+      this.focusManager.cancel();
       this.cancelLayoutPreservation();
       this.cancelPassiveReorderLayoutSettlement();
       this.cancelSmoothNavigation();
-      for (const cleanup of this.temporaryTabindexCleanups) {
-        cleanup();
-      }
-      this.temporaryTabindexCleanups.clear();
+      this.focusManager.destroy();
       this.pendingDestination = null;
     });
 
@@ -969,7 +938,7 @@ export class MagicScrollDirective {
     this.prepareRevealForNavigation();
     this.restorationScroll = undefined;
     this.stickyDestination = null;
-    this.cancelScheduledFocus();
+    this.focusManager.cancel();
     this.cancelLayoutPreservation();
     // Keep the retargeting context, but never drive the old destination while a new one waits.
     if (!target || this.smoothNavigation !== 'native-fragment') this.cancelSmoothNavigation();
@@ -1068,7 +1037,7 @@ export class MagicScrollDirective {
     this.pendingReset.set(request);
     this.discardPendingPublication();
     this.cancelLayoutPreservation();
-    this.cancelScheduledFocus();
+    this.focusManager.cancel();
     let committed = false;
     try {
       committed = await update();
@@ -1124,7 +1093,7 @@ export class MagicScrollDirective {
 
     this.discardPendingPublication();
     this.restorationScroll = undefined;
-    this.cancelScheduledFocus();
+    this.focusManager.cancel();
     this.refreshTarget();
     this.cancelLayoutPreservation();
     const wasSmoothNavigating = this.smoothNavigation !== undefined;
@@ -1330,7 +1299,7 @@ export class MagicScrollDirective {
     this.discardPendingPublication();
     this.cancelLayoutPreservation();
     this.cancelPassiveReorderLayoutSettlement();
-    this.cancelScheduledFocus();
+    this.focusManager.cancel();
     this.cancelSmoothNavigation();
     this.pendingLayoutPreservation = false;
     this.restorationScroll = undefined;
@@ -1461,7 +1430,7 @@ export class MagicScrollDirective {
    * a temporary `tabindex="-1"` is applied and removed upon blur or directive destruction.
    */
   scrollTo(anchor: string, options: MagicScrollToOptions = {}): boolean {
-    this.cancelScheduledFocus();
+    this.focusManager.cancel();
     const clean = anchor.replace(/^#/, '');
     const targetEl = this.anchors().find((el) => el.id === clean);
     // Admission depends on the regional target. An accepted target may already be visible.
@@ -1509,7 +1478,7 @@ export class MagicScrollDirective {
       if (executed && willScroll && this.hasSmoothScrollBehavior(behavior)) {
         this.scheduleFocus(targetEl);
       } else {
-        this.applyFocus(targetEl);
+        this.focusManager.apply(targetEl);
       }
     }
     return executed;
@@ -2052,84 +2021,11 @@ export class MagicScrollDirective {
   }
 
   /**
-   * Applies DOM focus safely to the target anchor element using `preventScroll: true`.
-   * Automatically assigns a temporary `tabindex="-1"` to non-focusable landmark containers
-   * and registers a one-time blur listener to cleanly remove it when focus shifts away.
-   */
-  private applyFocus(targetEl: HTMLElement): void {
-    if (
-      !this.document.defaultView ||
-      typeof targetEl.focus !== 'function' ||
-      !targetEl.isConnected ||
-      !this.anchors().includes(targetEl)
-    ) {
-      return;
-    }
-    const addedTabindex = !isNaturallyFocusable(targetEl);
-    let cleanup: (() => void) | undefined;
-    if (addedTabindex) {
-      targetEl.setAttribute('tabindex', '-1');
-      const onBlur = () => cleanupFn();
-      const cleanupFn = () => {
-        targetEl.removeEventListener('blur', onBlur);
-        if (targetEl.getAttribute('tabindex') === '-1') {
-          targetEl.removeAttribute('tabindex');
-        }
-        this.temporaryTabindexCleanups.delete(cleanupFn);
-      };
-      cleanup = cleanupFn;
-      this.temporaryTabindexCleanups.add(cleanupFn);
-      targetEl.addEventListener('blur', onBlur, { once: true });
-    }
-    targetEl.focus({ preventScroll: true });
-    if (this.document.activeElement !== targetEl && cleanup) {
-      cleanup();
-    }
-  }
-
-  /**
    * Schedules focus transfer to execute upon smooth scroll completion (`scrollend`).
    */
   private scheduleFocus(targetEl: HTMLElement): void {
     this.refreshTarget();
-    this.cancelScheduledFocus();
-    this.pendingFocusTarget = targetEl;
-    this.focusInitiator = this.document.activeElement;
-    this.document.addEventListener('focusin', this.onFocusIn);
-    this.document.addEventListener('keydown', this.onFocusTransferKeyDown);
-    this.document.addEventListener('pointerdown', this.onFocusTransferPointerDown, true);
-    this.document.addEventListener('wheel', this.onFocusScrollIntent, { passive: true });
-    this.document.addEventListener('touchstart', this.onFocusScrollIntent, { passive: true });
-    this.document.addEventListener('touchmove', this.onFocusScrollIntent, { passive: true });
-    const target = this.target()!;
-    this.scrollEndTarget = target;
-    this.scrollEndHandler = () => {
-      this.cancelScheduledFocus();
-      this.applyFocus(targetEl);
-    };
-    target.addEventListener('scrollend', this.scrollEndHandler, { once: true });
-    this.focusTimeoutTimer = setTimeout(() => this.cancelScheduledFocus(), 5000);
-  }
-
-  /**
-   * Cancels any pending scheduled focus transfer and unregisters the `scrollend` listener.
-   */
-  private cancelScheduledFocus(): void {
-    if (this.scrollEndHandler && this.scrollEndTarget) {
-      this.scrollEndTarget.removeEventListener('scrollend', this.scrollEndHandler);
-      this.scrollEndHandler = undefined;
-      this.scrollEndTarget = undefined;
-    }
-    clearTimeout(this.focusTimeoutTimer);
-    this.focusTimeoutTimer = undefined;
-    this.document.removeEventListener('focusin', this.onFocusIn);
-    this.document.removeEventListener('keydown', this.onFocusTransferKeyDown);
-    this.document.removeEventListener('pointerdown', this.onFocusTransferPointerDown, true);
-    this.document.removeEventListener('wheel', this.onFocusScrollIntent);
-    this.document.removeEventListener('touchstart', this.onFocusScrollIntent);
-    this.document.removeEventListener('touchmove', this.onFocusScrollIntent);
-    this.focusInitiator = undefined;
-    this.pendingFocusTarget = undefined;
+    this.focusManager.schedule(targetEl, this.target()!);
   }
 
   /**
@@ -2141,7 +2037,7 @@ export class MagicScrollDirective {
     this.clearScrollbarPointer();
     const target = this.target();
     if (!target) return;
-    this.cancelScheduledFocus();
+    this.focusManager.cancel();
     this.cancelSmoothNavigation();
     target.removeEventListener('scroll', this.onScroll);
     target.removeEventListener('scrollend', this.onRevealScrollEnd);
@@ -2337,7 +2233,7 @@ export class MagicScrollDirective {
     this.pendingDestination = null;
     this.stickyDestination = null;
     this.cancelDestinationRetry();
-    this.cancelScheduledFocus();
+    this.focusManager.cancel();
     this.cancelLayoutPreservation();
     this.cancelSmoothNavigation();
     this.pendingLayoutPreservation = false;
@@ -2374,40 +2270,6 @@ export class MagicScrollDirective {
       (scrollable ? scrollable === targetEl || scrollable.contains(targetEl) : true);
     if (isInsideContext) {
       this.onUserIntent(event);
-    }
-  };
-
-  private readonly onFocusScrollIntent = () => {
-    this.cancelScheduledFocus();
-  };
-
-  private readonly onFocusIn = (event: Event) => {
-    if (this.pendingFocusTarget && event.target !== this.focusInitiator) {
-      this.cancelScheduledFocus();
-    }
-  };
-
-  private readonly onFocusTransferKeyDown = (event: Event) => {
-    if (!(event instanceof KeyboardEvent)) return;
-    if (event.key === 'Tab') {
-      this.cancelScheduledFocus();
-      return;
-    }
-    if (isEditableTarget(event.target)) return;
-    if (SCROLL_KEYS.has(event.key)) {
-      this.cancelScheduledFocus();
-    }
-  };
-
-  private readonly onFocusTransferPointerDown = (event: Event) => {
-    const target = event.target;
-    if (
-      this.pendingFocusTarget &&
-      target instanceof Node &&
-      target !== this.focusInitiator &&
-      !this.focusInitiator?.contains(target)
-    ) {
-      this.cancelScheduledFocus();
     }
   };
 
